@@ -308,8 +308,7 @@ async function init() {
   setupAppearance();
   let data;
   try {
-    const source = apiBase ? `${apiBase}${apiBase.includes('?') ? '&' : '?'}action=catalog` : 'data/programs.json';
-    const response = await fetch(source, { cache: 'no-store' });
+    const response = await fetch('data/programs.json', { cache: 'no-store' });
     if (!response.ok) throw new Error(response.statusText);
     data = await response.json();
   } catch {

@@ -47,6 +47,13 @@ function apiGet_(e) {
       return apiJson_({ ok: false, error: err.message });
     }
   }
+  if (action == 'favorite_auth_start' || action == 'favorite_auth_status') {
+    try {
+      return apiJson_(favoriteApiGet_(action, e));
+    } catch (err) {
+      return apiJson_({ ok: false, error: err.message });
+    }
+  }
   return apiJson_({ ok: false, error: 'Неизвестный action.' });
 }
 
@@ -147,6 +154,7 @@ function apiPost_(e) {
     var body = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {};
     var action = String((e && e.parameter && e.parameter.action) || body.action || '');
     var token = String((e && e.parameter && e.parameter.token) || body.token || '');
+    if (/^favorite_/.test(action)) return apiJson_(favoriteApiPost_(action, body));
     if (action == 'list') return apiJson_({ ok: true, rows: apiAdminList(token) });
     if (action == 'edit') return apiJson_(apiAdminUpdate(token, body.row || e.parameter.row, body.values || {}));
     return apiJson_({ ok: false, error: 'Неизвестный action.' });
@@ -196,5 +204,6 @@ function apiMode_(format, place) {
 }
 
 function apiRequest_(e) {
-  return !!(e && e.parameter && e.parameter.api == '1');
+  var action = String((e && e.parameter && e.parameter.action) || '');
+  return !!(e && e.parameter && (e.parameter.api == '1' || /^favorite_/.test(action)));
 }

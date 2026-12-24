@@ -23,6 +23,7 @@
     </nav>
     <div class="actions">
       <button id="appearance" class="icon-btn" popovertarget="themes" aria-label="Оформление" title="Оформление"><i data-icon="palette"></i></button>
+      <button id="account" class="icon-btn" aria-label="Аккаунт" title="Синхронизация избранного">⌾</button>
       <a href="https://t.me/ml_summer_schools" target="_blank" rel="noopener noreferrer" class="icon-btn telegram" aria-label="Telegram-канал" title="Telegram-канал"><i data-icon="telegram"></i></a>
       <a class="btn primary suggest" href="https://docs.google.com/forms/d/e/1FAIpQLSdT-uWJEb2RIPnlps-JyRD84CP8QmeAmvIP0Ko_oH4HUZYFVw/viewform" target="_blank" rel="noopener noreferrer"><i data-icon="plus"></i>Предложить</a>
     </div>
@@ -70,6 +71,10 @@
     </section>
   </main>
   <footer class="wrap"><span>ML Schools · <a href="https://t.me/ml_summer_schools" target="_blank" rel="noopener noreferrer">Telegram ↗</a></span><a href="#archive">Прошедшие наборы</a></footer>
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <div class="dialog-bar"><h2 id="account-title">Синхронизация избранного</h2><button id="account-close" class="icon-btn" aria-label="Закрыть">×</button></div>
+    <div id="account-content"></div>
+  </dialog>
   <dialog id="detail" aria-labelledby="detail-title">
     <div class="dialog-bar">
       <button id="close" class="icon-btn" aria-label="Закрыть"><i data-icon="x"></i></button>

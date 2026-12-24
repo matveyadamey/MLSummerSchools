@@ -1,6 +1,7 @@
 import { icon, setupAppearance } from './appearance.mjs';
 import { actions, esc, row, story } from './program.mjs';
 import { calendarHTML, fullDate, monthAt, today } from './calendar.mjs';
+import { API_BASE } from './runtime-config.mjs';
 
 const $ = selector => document.querySelector(selector);
 const headings = { catalog: 'Ближайшие дедлайны', calendar: 'Календарь дедлайнов', saved: 'Избранное', waiting: 'Ждём набор', archive: 'Прошедшие наборы' };
@@ -19,7 +20,14 @@ const normalize = text => text.toLowerCase().replaceAll('ё', 'е');
 const selected = new Map(filters.map(([field]) => [field, new Set()]));
 const savedKey = 'ml.saved';
 const saved = new Set(JSON.parse(localStorage.getItem(savedKey) || '[]'));
+const sessionKey = 'ml.session';
+const apiPattern = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+const requestedApi = new URLSearchParams(location.search).get('api') || '';
+const localApi = ['localhost', '127.0.0.1'].includes(location.hostname) && apiPattern.test(requestedApi) ? requestedApi : '';
+let apiBase = apiPattern.test(API_BASE) ? API_BASE : localApi;
+let session = localStorage.getItem(sessionKey) || '';
 let programs, current, view, kind = '', query = '', descending = false;
+let loginTimer;
 let now = today(), month = monthAt(now), selectedDay = '';
 
 function bindFilters() {
@@ -147,12 +155,34 @@ function render() {
   }
 }
 
-function toggleSaved(id) {
-  if (saved.has(id)) saved.delete(id); else saved.add(id);
+async function apiRequest(action, options = {}) {
+  if (!apiBase) throw new Error('API не настроен');
+  const [name, query = ''] = action.split('&', 2);
+  const url = `${apiBase}${apiBase.includes('?') ? '&' : '?'}action=${encodeURIComponent(name)}${query ? '&' + query : ''}`;
+  const request = {...options};
+  if (request.body && !request.headers) request.headers = {'Content-Type': 'text/plain;charset=UTF-8'};
+  const response = await fetch(url, request);
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error(result.error || 'Ошибка синхронизации');
+  return result;
+}
+
+async function syncFavorites() {
+  const result = await apiRequest('favorite_sync', {method: 'POST', body: JSON.stringify({session, ids: [...saved]})});
+  saved.clear(); result.ids.forEach(id => saved.add(String(id)));
   localStorage.setItem(savedKey, JSON.stringify([...saved]));
   render();
-  if (current) updateSaveButton();
-  else $(`[data-save="${id}"]`)?.focus({preventScroll: true});
+}
+
+function toggleSaved(id) {
+  const adding = !saved.has(id);
+  if (adding) saved.add(id); else saved.delete(id);
+  localStorage.setItem(savedKey, JSON.stringify([...saved]));
+  render();
+  if (current) updateSaveButton(); else $(`[data-save="${id}"]`)?.focus({preventScroll: true});
+  if (session) apiRequest(adding ? 'favorite_add' : 'favorite_remove', {method: 'POST', body: JSON.stringify({session, program_id: id})}).catch(() => {
+    $('#account-content').insertAdjacentHTML('afterbegin', '<p role="status">Не удалось синхронизировать избранное.</p>');
+  });
 }
 
 function updateSaveButton() {
@@ -199,6 +229,40 @@ function navigate() {
   document.title = headings[view] + ' — ML Schools';
 }
 
+function accountView(message = '') {
+  const box = $('#account-content');
+  if (!apiBase) {
+    box.innerHTML = '<p>Для синхронизации между браузерами нужен API deployment Telegram. Избранное в этом браузере работает без входа.</p>';
+  } else if (session) {
+    box.innerHTML = `<p>Вы вошли. Избранное синхронизируется между браузерами.</p><button class="btn" id="logout">Выйти</button>${message ? `<p role="status">${esc(message)}</p>` : ''}`;
+    $('#logout').onclick = async () => {
+      try { await apiRequest('favorite_logout', {method: 'POST', body: JSON.stringify({session})}); } catch {}
+      session = ''; localStorage.removeItem(sessionKey); accountView('Вы вышли.');
+    };
+  } else {
+    box.innerHTML = `<p>Отправьте боту команду <code>/login CODE</code>.</p><div id="login-state">${esc(message || 'Нажмите кнопку, чтобы получить код.')}</div><button class="btn primary" id="login-start">Получить код</button>`;
+    $('#login-start').onclick = startLogin;
+  }
+}
+async function startLogin() {
+  const state = $('#login-state');
+  $('#login-start').disabled = true;
+  try {
+    const result = await apiRequest('favorite_auth_start');
+    state.innerHTML = `Код: <strong>${esc(result.code)}</strong><br><a href="${esc(result.bot_url)}" target="_blank" rel="noopener noreferrer">Открыть Telegram-бота</a><br>Код действует до ${esc(result.expires_at)}`;
+    const check = async () => {
+      try {
+        const status = await apiRequest('favorite_auth_status&login_id=' + encodeURIComponent(result.login_id));
+        if (status.status === 'linked' && status.session) {
+          session = status.session; localStorage.setItem(sessionKey, session);
+          await syncFavorites(); accountView('Избранное объединено.');
+        } else loginTimer = setTimeout(check, 2000);
+      } catch { state.textContent = 'Не удалось проверить статус входа.'; }
+    };
+    check();
+  } catch (error) { state.textContent = error.message; $('#login-start').disabled = false; }
+}
+
 function bindNavigation() {
   window.addEventListener('hashchange', navigate);
   $('#programs').onclick = e => {
@@ -236,14 +300,15 @@ function bindNavigation() {
       $('#share span').textContent = 'Ссылка скопирована';
     } catch { window.prompt('Скопируйте ссылку', url); }
   };
+  $('#account').onclick = () => { accountView(); $('#account-dialog').showModal(); };
+  $('#account-close').onclick = () => $('#account-dialog').close();
 }
 
 async function init() {
   setupAppearance();
   let data;
   try {
-    const api = new URLSearchParams(location.search).get('api');
-    const source = api ? `${api}${api.includes('?') ? '&' : '?'}action=catalog` : 'data/programs.json';
+    const source = apiBase ? `${apiBase}${apiBase.includes('?') ? '&' : '?'}action=catalog` : 'data/programs.json';
     const response = await fetch(source, { cache: 'no-store' });
     if (!response.ok) throw new Error(response.statusText);
     data = await response.json();

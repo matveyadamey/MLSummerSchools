@@ -64,6 +64,21 @@ jobs:
           fi
           python site/build_data.py --output docs/data/programs.json
 
+      - name: Configure Apps Script client
+        env:
+          APPS_SCRIPT_WEB_APP_URL: ${{ vars.APPS_SCRIPT_WEB_APP_URL }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          url = os.environ.get('APPS_SCRIPT_WEB_APP_URL', '')
+          if url and not re.fullmatch(r'https://script\.google\.com/macros/s/[\w-]+/exec', url):
+              raise SystemExit('APPS_SCRIPT_WEB_APP_URL must be an Apps Script /exec URL.')
+          with open('docs/runtime-config.mjs', 'w', encoding='utf-8') as file:
+              file.write('export const API_BASE = ' + json.dumps(url) + ';\\n')
+          PY
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:

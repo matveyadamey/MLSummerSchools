@@ -36,8 +36,9 @@ git diff --cached
 ## Обязательные запреты
 
 - Не коммитить `.clasp.json`, `.clasprc.json`, `.env*`, `*.pem`, `*.key`, `service-account*.json` и OAuth credentials.
-- Не передавать `WEBHOOK_SECRET` или `API_TOKEN` в query string, issue, commit message или публичный чат.
+- Не передавать `WEBHOOK_SECRET`, `API_TOKEN` или Telegram session token в query string, issue, commit message или публичный чат.
 - Не вставлять токены в `README.md`, тестовые фикстуры и screenshots.
+- Сессионный токен избранного хранится только в `localStorage` браузера и отзывается кнопкой «Выйти».
 - Не добавлять в публичный каталог черновики постов, заметки модератора, Telegram ID и контакты авторов.
 - Не давать Apps Script-проекту лишние OAuth scopes без причины.
 - Не использовать один Telegram bot token в нескольких независимых проектах.

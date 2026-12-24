@@ -153,7 +153,11 @@ function enableModeration() {
   }
   need('ADMIN_CHAT_ID');
   sendDrafts_('init');
-  tg('setWebhook', { url: url, allowed_updates: ['callback_query'], max_connections: 1 });
+  tg('setWebhook', {
+    url: url,
+    allowed_updates: prop('FAVORITES_ENABLED') == '1' ? ['callback_query', 'message'] : ['callback_query'],
+    max_connections: 1
+  });
   props.setProperties({ MODERATION: '1', BOT_ID: String(me.id) });
   dropTrigger('pollCallbacks');
   dropTrigger('pollDrafts');
@@ -170,10 +174,14 @@ function checkWebhook() {
 }
 
 function disableModeration() {
-  tg('deleteWebhook');
   var props = PropertiesService.getScriptProperties();
   props.setProperty('MODERATION', '0');
-  props.deleteProperty('WEBHOOK_SECRET');
+  if (prop('FAVORITES_ENABLED') == '1') {
+    favoriteConfigureWebhook_();
+  } else {
+    tg('deleteWebhook');
+    props.deleteProperty('WEBHOOK_SECRET');
+  }
   dropTrigger('pollCallbacks');
   dropTrigger('pollDrafts');
   dropTrigger('publishScheduled');
@@ -374,8 +382,14 @@ function doPost(e) {
   var ok = HtmlService.createHtmlOutput('OK');
   var secret = prop('WEBHOOK_SECRET');
   var got = e && e.parameter && e.parameter.secret;
-  if (!secret || got !== secret || prop('MODERATION') != '1') return ok;
+  if (!secret || got !== secret ||
+      (prop('MODERATION') != '1' && prop('FAVORITES_ENABLED') != '1')) return ok;
   var update = JSON.parse(e.postData.contents);
+  if (update.message && prop('FAVORITES_ENABLED') == '1') {
+    favoriteHandleLoginMessage_(update.message);
+    return ok;
+  }
+  if (prop('MODERATION') != '1') return ok;
   var q = update.callback_query;
   if (!q || !q.message || String(q.message.chat.id) != need('ADMIN_CHAT_ID')) return ok;
 

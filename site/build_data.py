@@ -32,9 +32,18 @@ MONTHS = 'января февраля марта апреля мая июня и
 
 
 def sheet(gid, headers):
-    rows = sheet_values(gid)
+    try:
+        rows = sheet_values(gid)
+    except requests.HTTPError as error:
+        status = error.response.status_code
+        if status not in (403, 404):
+            raise
+        raise RuntimeError(
+            f'Sheets API: HTTP {status}. Проверьте ID таблицы, включение Google Sheets API '
+            'и доступ Viewer для client_email из GOOGLE_SERVICE_ACCOUNT_JSON.'
+        ) from None
     if not rows:
-        return []
+        raise ValueError(f'Пустая вкладка gid={gid}: нет заголовков.')
     fieldnames = rows[0]
     missing = set(headers).difference(fieldnames)
     if missing:
@@ -213,6 +222,8 @@ def main():
     rows = sheet('1179655649', [*FIELDS.values(), 'Статус', 'Заметки модератора', 'Доступность для студентов РФ', 'Ссылка на пост'])
     watch = sheet('1939455404', ['Программа / источник', 'Статус', 'Сайт'])
     programs = build(rows, watch, now.astimezone(timezone(timedelta(hours=3))).date())
+    if not programs:
+        raise ValueError('После отбора не осталось программ. Публикация пустого каталога отменена.')
     attach_posts(programs)
     for program in programs:
         if not program.get('announcement'):

@@ -10,6 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
@@ -25,7 +26,6 @@ from sheets_client import update_values, values as sheet_values
 ROOT = Path(__file__).resolve().parent
 SKILL = ROOT / '.cursor/skills/check-schools'
 LIST = SKILL / 'schools.md'
-RULES = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
 GID = '1179655649'
 WATCH_GID = '1939455404'
 REPORTS = ROOT / '.monitor'
@@ -73,9 +73,11 @@ def _export(gid):
 
 def snapshot():
     reader = _export(GID)
-    if next(reader)[:len(HEADERS)] != HEADERS:
+    if next(reader, [])[:len(HEADERS)] != HEADERS:
         raise ValueError('Изменились столбцы Form Responses 1')
-    return {i: dict(zip(COLUMNS, line)) for i, line in enumerate(reader, 2) if any(line)}
+    # Sheets API omits empty cells at the end of each row.
+    return {i: {col: line[j] if j < len(line) else '' for j, col in enumerate(COLUMNS)}
+            for i, line in enumerate(reader, 2) if any(line)}
 
 
 def key(value):
@@ -130,6 +132,9 @@ def _check_quota():
             raise ResearchPaused('Поиск отложен до ' + resume.astimezone().isoformat(timespec='minutes'))
 
 
+@cache
+def _rules(path):
+    return path.read_text(encoding='utf-8')
 def research(items, *, focus='', known=None):
     # Only observations leave the model. It has no shell, editor, Sheets or Telegram tools.
     _check_quota()
@@ -189,7 +194,8 @@ set = ТОЛЬКО изменившиеся поля по буквам коло�
                         'Не добавляй программы из списка уже известных ниже, даже с другой ссылкой. '
                         'Если проверил и нет фактов нового сезона, ставь same.\n')
     start = '### Критерии отбора' if focus else '## Кого открывать'
-    rules = RULES[RULES.index(start):RULES.index('## Итог пользователю')]
+    text = _rules(SKILL / 'SKILL.md')
+    rules = text[text.index(start):text.index('## Итог пользователю')]
     prompt = instruction + rules + '\nКолонки: ' + json.dumps(dict(zip(COLUMNS, HEADERS)), ensure_ascii=False)
     if known and any(i < 0 for i in items):
         prompt += '\nУже в таблице: ' + json.dumps(known, ensure_ascii=False)
@@ -699,6 +705,9 @@ def notify(message):
 
 
 if __name__ == '__main__':
+    for path in (LIST, SKILL / 'SKILL.md'):
+        if not path.is_file():
+            raise SystemExit(f'Для мониторинга восстановите локальный файл {path.relative_to(ROOT)} из резервной копии.')
     REPORTS.mkdir(exist_ok=True)
     if sys.argv[1:] == ['--sync-watch']:
         logging.basicConfig(level=logging.INFO, format='%(message)s')

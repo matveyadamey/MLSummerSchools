@@ -61,6 +61,13 @@ class PageTests(unittest.TestCase):
             self.assertEqual(selected[2]['changed_pages'], [url])
 
 
+class SnapshotTests(unittest.TestCase):
+    def test_short_responses_keep_sheet_row_numbers_and_empty_fields(self):
+        rows = [monitor.HEADERS, [], ['timestamp', 'School', 'https://school.edu/']]
+        with patch.object(monitor, 'sheet_values', return_value=rows):
+            self.assertEqual(monitor.snapshot(), {
+                3: dict.fromkeys(monitor.COLUMNS, '') | {'A': 'timestamp', 'B': 'School', 'C': 'https://school.edu/'}
+            })
 class HybridTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -330,7 +337,8 @@ class DiscoveryTests(unittest.TestCase):
         directory = Path(temp.name)
         watch = directory / 'schools.md'
         watch.write_text('Страницы школ\n\nУже в таблице\n\nОткрытый набор\n\nЗакрыто,', encoding='utf-8')
-        self.enterContext(patch.multiple(monitor, LIST=watch, REPORTS=directory))
+        (directory / 'SKILL.md').write_text('## Кого открывать\n### Критерии отбора\n## Итог пользователю', encoding='utf-8')
+        self.enterContext(patch.multiple(monitor, LIST=watch, SKILL=directory, REPORTS=directory))
         self.enterContext(patch.object(monitor, 'snapshot', return_value={}))
         self.real_write_sheet = monitor.write_sheet
         self.enterContext(patch.object(monitor, 'write_sheet', return_value=set()))

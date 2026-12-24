@@ -11,18 +11,17 @@
 
 ### Первый запуск
 
-1. Создайте репозиторий и отправьте исходники в ветку `main`.
-2. В GitHub откройте **Settings → Pages**.
-3. В **Build and deployment → Source** выберите **GitHub Actions**.
-4. Запустите workflow **Build and publish landing** через **Actions → Run workflow**.
-5. После зелёного запуска откройте URL из job `deploy`.
+1. Создайте репозиторий. В **Settings → Pages → Build and deployment → Source** выберите **GitHub Actions**. При ошибке `Get Pages site failed: Not Found` проверьте эту настройку.
+2. Настройте доступ Viewer и секрет `GOOGLE_SERVICE_ACCOUNT_JSON` по инструкции ниже. Таблицу не открывайте для всех.
+3. Отправьте исходники в `main` или выберите **Actions → Build and publish landing → Run workflow**. Изменение секрета само по себе не запускает сборку.
+4. После зелёного запуска откройте URL из job `deploy` и проверьте каталог.
 
 Workflow делает всё сам:
 
 - устанавливает Python и зависимости из `requirements-site.txt`;
 - запускает тесты `site`;
 - получает вкладки Google Sheets через Sheets API с read-only сервисным аккаунтом;
-- создаёт `docs/data/programs.json`;
+- создаёт `docs/data/programs.json` заново при каждой сборке; файл не хранится в Git;
 - публикует `docs/`.
 
 Плановый запуск — раз в день. Изменения в `docs/`, `site/` и экспортере запускают публикацию автоматически.
@@ -115,6 +114,8 @@ clasp push
 Повторный запуск не создаёт второй триггер.
 
 ## 3. Локальный мониторинг
+
+Перед запуском восстановите `SKILL.md` и `schools.md` в `.cursor/skills/check-schools/` из закрытой резервной копии. В этих файлах находятся правила проверки и рабочий список программ. Не заменяйте список пустым: мониторинг синхронизирует его с таблицей. Для сайта и тестов эти файлы не нужны.
 
 ```powershell
 py -m venv .venv

@@ -17,3 +17,11 @@ token*.json
 playwright-report/
 .coverage
 htmlcov/
+
+# Local editorial material and generated site data
+/.cursor/
+/covers/
+/ADMINS.md
+/PROJECT_CONTEXT.md
+/DEPLOYMENT_CHECKLIST.md
+/docs/data/programs.json

@@ -1,10 +1,12 @@
 README.md
 DEPLOYMENT.md
+DEPLOYMENT_CHECKLIST.md
 SECURITY.md
 ADMINS.md
 PROJECT_CONTEXT.md
 *.py
 requirements.txt
+requirements-site.txt
 docs/**
 site/**
 covers/**
@@ -15,6 +17,9 @@ logo.jpg
 .gitignore
 .clasp.json.example
 .monitor/**
+.secrets/**
+.env
+.env.*
 __pycache__/**
 .venv/**
 node_modules/**

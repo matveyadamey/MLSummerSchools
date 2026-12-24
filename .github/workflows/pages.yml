@@ -8,6 +8,9 @@ on:
       - 'site/**'
       - 'telegram_feed.py'
       - 'education.py'
+      - 'sheets_client.py'
+      - 'requirements-site.txt'
+      - 'scripts/check_secrets.py'
       - '.github/workflows/pages.yml'
   schedule:
     - cron: '17 6 * * *'
@@ -30,12 +33,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.x'
+          python-version: '3.13'
 
       - name: Install site dependencies
         run: python -m pip install -r requirements-site.txt
@@ -46,19 +51,24 @@ jobs:
       - name: Check catalog rules
         run: python -m unittest discover -s site
 
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
       - name: Export current programmes
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-        run: python site/build_data.py --output docs/data/programs.json
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
+        run: |
+          if [[ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" ]]; then
+            echo "::error::Set GOOGLE_SERVICE_ACCOUNT_JSON in Settings → Secrets and variables → Actions using the Viewer account JSON."
+            exit 1
+          fi
+          python site/build_data.py --output docs/data/programs.json
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: docs
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

@@ -20,14 +20,22 @@ def _token(env_name: str, scopes: list[str]) -> str:
         raise RuntimeError(f'Для доступа к таблице нужен {env_name}.')
     try:
         info = json.loads(raw)
-    except json.JSONDecodeError as error:
-        message = f'{env_name} должен содержать JSON сервисного аккаунта.'
-        raise RuntimeError(message) from error
+    except json.JSONDecodeError:
+        raise RuntimeError(f'{env_name}: нужен полный JSON сервисного аккаунта, а не путь к файлу.') from None
+    if not isinstance(info, dict) or info.get('type') != 'service_account':
+        raise RuntimeError(f'{env_name}: ожидается ключ Google типа service_account.')
+    from google.auth.exceptions import GoogleAuthError, MalformedError
     from google.auth.transport.requests import Request
     from google.oauth2.service_account import Credentials
 
-    credentials = Credentials.from_service_account_info(info, scopes=scopes)
-    credentials.refresh(Request())
+    try:
+        credentials = Credentials.from_service_account_info(info, scopes=scopes)
+    except (MalformedError, ValueError, TypeError, KeyError):
+        raise RuntimeError(f'{env_name}: проверьте целостность JSON и приватного ключа.') from None
+    try:
+        credentials.refresh(Request())
+    except GoogleAuthError:
+        raise RuntimeError(f'Не удалось получить токен Google. Проверьте сеть и срок действия ключа {env_name}.') from None
     return credentials.token
 
 

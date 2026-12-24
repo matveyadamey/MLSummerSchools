@@ -8,6 +8,8 @@
 | `WEBHOOK_SECRET` | генерирует `enableModeration()` в Script Properties | URL в документации, скриншоты |
 | `API_TOKEN` | генерирует `enableApi()` в Script Properties | Git, публичный URL, HTML |
 | `ADMIN_CHAT_ID`, `CHANNEL_ID` | Script Properties | исходники, если нет необходимости |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | GitHub Actions Secret, сервисный аккаунт Viewer | репозиторий и локальный shell history |
+| `GOOGLE_SHEETS_EDITOR_JSON` | только локальный `.secrets/`, сервисный аккаунт Editor | GitHub Actions и репозиторий |
 | OAuth/clasp credentials | локальный профиль `clasp` | репозиторий и общий архив |
 | приватные ключи и service-account JSON | секретное хранилище владельца | репозиторий и Google Drive общего доступа |
 

@@ -1,8 +1,6 @@
 """Первая сверка с 09:00 — полная, остальные — по изменениям. Планировщик: python monitor.py."""
-import csv
 import ctypes
 import hashlib
-import io
 import json
 import logging
 import re
@@ -17,18 +15,17 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
 import requests
-from playwright.sync_api import sync_playwright
 
 import page_watch
 import telegram_feed
 import watchlist
 from education import education
+from sheets_client import update_values, values as sheet_values
 
 ROOT = Path(__file__).resolve().parent
 SKILL = ROOT / '.cursor/skills/check-schools'
 LIST = SKILL / 'schools.md'
 RULES = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
-BOOK = 'https://docs.google.com/spreadsheets/d/' + re.search(r'Таблица: `([\w-]+)`', RULES)[1]
 GID = '1179655649'
 WATCH_GID = '1939455404'
 REPORTS = ROOT / '.monitor'
@@ -71,10 +68,7 @@ RESULT_SCHEMA = {
 
 
 def _export(gid):
-    # gviz drops empty rows and can silently change the row numbers.
-    response = requests.get(BOOK + '/export', params={'format': 'csv', 'gid': gid, 't': time.time_ns()}, timeout=30)
-    response.raise_for_status()
-    return csv.reader(io.StringIO(response.content.decode('utf-8-sig')))
+    return iter(sheet_values(gid))
 
 
 def snapshot():
@@ -441,83 +435,6 @@ def prepare(rows, result):
     return i, {k: v for k, v in fields.items() if old[k] != v}
 
 
-def select(page, address):
-    box = page.locator('#t-name-box')
-    box.fill(address)
-    box.press('Enter')
-    page.wait_for_function("a => document.activeElement.id !== 't-name-box' && document.querySelector('#t-name-box').value === a", arg=address)
-
-
-def paste(page, address, values):
-    select(page, address)
-    if values == ['']:
-        page.keyboard.press('Delete')
-        return
-    _paste_table(page, [values])
-
-
-def _paste_table(page, rows):
-    buf = io.StringIO()
-    csv.writer(buf, delimiter='\t', lineterminator='\n').writerows(rows)
-    page.evaluate('s => navigator.clipboard.writeText(s)', buf.getvalue().removesuffix('\n'))
-    page.keyboard.press('Control+v')
-
-
-def _ensure_rows(page, last):
-    # Ctrl+End selects the bottom-right cell of the grid, not the last populated row.
-    select(page, 'A1')
-    page.keyboard.press('Control+End')
-    page.wait_for_function("() => document.querySelector('#t-name-box').value !== 'A1'")
-    bottom = page.locator('#t-name-box').input_value()
-    count = int(re.fullmatch(r'[A-Z]+(\d+)', bottom)[1])
-    if count >= last:
-        return
-    # The widget is just below the final row, inside the Sheets canvas scroller.
-    viewport = page.viewport_size
-    page.mouse.move(viewport['width'] // 2, viewport['height'] // 2)
-    page.mouse.wheel(0, viewport['height'])
-    page.locator('.addRowsInput').fill(str(last - count))
-    page.locator('.addRowsButton-ltr').click()
-    select(page, 'B' + str(last))
-
-
-def _write_rows(page, before, changes):
-    conflicts = set()
-    for i, patch in changes.items():
-        current = snapshot()
-        if i in before:
-            # S is the bot's message ID, never an input or a target of a review.
-            stale = i not in current or any(current[i][k] != v for k, v in before[i].items()
-                                            if k != 'S' or k in patch)
-        else:
-            stale = max(current, default=1) >= i or any(
-                key(r['C']) == key(patch['C']) or key(r['B']) == key(patch['B']) for r in current.values())
-        if stale:
-            conflicts.add(i)
-            logging.warning('Строка %s изменилась или занята; пропускаю до повторной сверки', i)
-            continue
-        keys = sorted(patch) if i in before else list(COLUMNS[1:])
-        while keys:
-            start = keys.pop(0)
-            block = [patch.get(start, '')]
-            while keys and ord(keys[0]) == ord(start) + len(block):
-                block.append(patch.get(keys.pop(0), ''))
-            paste(page, start + str(i), block)
-    return conflicts
-
-
-@contextmanager
-def _sheet(gid, title):
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel='msedge', headless=True)
-        page = browser.new_page(permissions=['clipboard-read', 'clipboard-write'])
-        page.goto(f'{BOOK}/edit?gid={gid}#gid={gid}', wait_until='domcontentloaded')
-        page.wait_for_function("() => document.querySelector('#t-name-box')?.value === 'A1'")
-        if page.locator('.docs-sheet-active-tab .docs-sheet-tab-name').inner_text() != title:
-            raise ValueError('Не тот лист: ' + title)
-        yield page
-
-
 def _watch_snapshot():
     width = len(watchlist.HEADERS)
     data = [(line + [''] * width)[:width] for line in _export(WATCH_GID)]
@@ -538,20 +455,16 @@ def sync_watch(rows):
     if before == data:
         logging.info('Наблюдение: без изменений, записей: %d', len(data) - 1)
         return
-    with _sheet(WATCH_GID, 'Наблюдение') as page:
-        last = max(len(before), len(data))
-        _ensure_rows(page, last)
-        if _watch_snapshot() != before or LIST.read_text(encoding='utf-8') != text:
-            raise RuntimeError('Список наблюдения изменился во время синхронизации')
-        select(page, 'A1')
-        # One paste replaces the managed range, including the tail after promotions.
-        blanks = [[''] * len(watchlist.HEADERS)] * (last - len(data))
-        _paste_table(page, data + blanks)
-        until = time.monotonic() + 35
-        while _watch_snapshot() != data:
-            if time.monotonic() >= until:
-                raise RuntimeError('Не подтверждена запись листа «Наблюдение»')
-            time.sleep(2)
+    last = max(len(before), len(data))
+    if _watch_snapshot() != before or LIST.read_text(encoding='utf-8') != text:
+        raise RuntimeError('Список наблюдения изменился во время синхронизации')
+    blanks = [[''] * len(watchlist.HEADERS)] * (last - len(data))
+    update_values(WATCH_GID, 'A1', data + blanks)
+    until = time.monotonic() + 35
+    while _watch_snapshot() != data:
+        if time.monotonic() >= until:
+            raise RuntimeError('Не подтверждена запись листа «Наблюдение»')
+        time.sleep(2)
     logging.info('Наблюдение: синхронизировано записей: %d', len(data) - 1)
 
 
@@ -559,23 +472,38 @@ def write_sheet(before, changes):
     """Return rows skipped due to concurrent edits. Unconfirmed writes still raise."""
     if not changes:
         return set()
-    with _sheet(GID, 'Form Responses 1') as page:
-        if max(changes) > max(before, default=1):
-            _ensure_rows(page, max(changes))
-        conflicts = _write_rows(page, before, changes)
-        if len(conflicts) == len(changes):
+    conflicts = set()
+    for i, patch in changes.items():
+        current = snapshot()
+        if i in before:
+            stale = i not in current or any(current[i][k] != v for k, v in before[i].items()
+                                            if k != 'S' or k in patch)
+        else:
+            stale = max(current, default=1) >= i or any(
+                key(r['C']) == key(patch['C']) or key(r['B']) == key(patch['B']) for r in current.values())
+        if stale:
+            conflicts.add(i)
+            logging.warning('Строка %s изменилась или занята; пропускаю до повторной сверки', i)
+            continue
+        keys = sorted(patch)
+        while keys:
+            start = keys.pop(0)
+            block = [patch.get(start, '')]
+            while keys and ord(keys[0]) == ord(start) + len(block):
+                block.append(patch.get(keys.pop(0), ''))
+            update_values(GID, start + str(i), [block])
+    if len(conflicts) == len(changes):
+        return conflicts
+    until = time.monotonic() + 35
+    while True:
+        saved = snapshot()
+        missing = [k + str(i) for i, patch in changes.items() if i not in conflicts
+                   for k, v in patch.items() if saved.get(i, {}).get(k) != v]
+        if not missing:
             return conflicts
-        # Sheets saves asynchronously. Only a fresh export, not the DOM, confirms a write.
-        until = time.monotonic() + 35
-        while True:
-            saved = snapshot()
-            missing = [k + str(i) for i, patch in changes.items() if i not in conflicts
-                       for k, v in patch.items() if saved.get(i, {}).get(k) != v]
-            if not missing:
-                return conflicts
-            if time.monotonic() >= until:
-                raise RuntimeError('Не подтверждена запись: ' + ', '.join(missing))
-            time.sleep(2)
+        if time.monotonic() >= until:
+            raise RuntimeError('Не подтверждена запись: ' + ', '.join(missing))
+        time.sleep(2)
 
 
 def apply(rows, results, gaps, retry):

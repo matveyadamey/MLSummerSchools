@@ -32,11 +32,14 @@
 
 Windows PowerShell:
 
+Скачайте сервисный account JSON в `.secrets/google-service-account.json` только для локального запуска; папка игнорируется Git.
+
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m playwright install chromium
+$env:GOOGLE_SERVICE_ACCOUNT_JSON = Get-Content .secrets\google-service-account-viewer.json -Raw
+$env:GOOGLE_SHEETS_EDITOR_JSON = Get-Content .secrets\google-service-account-editor.json -Raw
 python -m unittest discover -s site
 python -m unittest test_monitor.py
 python scripts/check_secrets.py
@@ -55,7 +58,7 @@ python -m http.server 8765 --directory docs
 
 ## Деплой
 
-- **GitHub Pages** публикует `docs/` через `.github/workflows/pages.yml`.
+- **GitHub Pages** публикует `docs/` через `.github/workflows/pages.yml`, читая Google Sheets через read-only secret.
 - **Google Apps Script** запускает Telegram-бота, API и редактор таблицы.
 - Подробный порядок, обновление версии и откат: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 

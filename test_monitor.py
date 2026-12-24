@@ -72,6 +72,7 @@ class HybridTests(unittest.TestCase):
         self.enterContext(patch.multiple(monitor, LIST=watch, REPORTS=directory))
         self.rows = {2: dict.fromkeys(monitor.COLUMNS, '') | {'B': 'A', 'C': 'https://a.edu/', 'N': 'Новая'}}
         self.enterContext(patch.object(monitor, 'snapshot', return_value=self.rows))
+        self.real_write_sheet = monitor.write_sheet
         self.write = self.enterContext(patch.object(monitor, 'write_sheet', return_value=set()))
         self.discovery = self.enterContext(patch.object(monitor, 'discover', return_value={}))
         self.pages = {'https://a.edu/': 'School', 'https://a.edu/form': 'Coming soon', 'https://b.edu/': 'B'}
@@ -144,12 +145,17 @@ class HybridTests(unittest.TestCase):
             self.answers[i] = dict(id=i, state='changed', quote='Worldwide', note='Открыто для всех',
                                    source=row['C'], set={'X': 'Доступна'})
         updated = {2: self.rows[2] | {'Q': 'Правка модератора'}, 3: self.rows[3] | {'S': '123'}}
-        self.write.side_effect = lambda old, changes: monitor._write_rows(None, old, changes)
-        with patch.object(monitor, 'snapshot', side_effect=[self.rows, updated, updated]), \
-                patch.object(monitor, 'paste') as paste, self.assertLogs(level='WARNING'):
+        self.write.side_effect = lambda old, changes: self.real_write_sheet(old, changes)
+
+        def record(_, address, values):
+            updated[int(address[1:])][address[0]] = values[0][0]
+
+        with patch.object(monitor, 'snapshot', side_effect=[self.rows] + [updated] * 10), \
+                patch.object(monitor, 'update_values', side_effect=record) as writer, \
+                self.assertLogs(level='WARNING'):
             changes, gaps, _ = monitor.monitor()
         self.assertEqual(set(changes), {3})
-        self.assertEqual([call.args[1] for call in paste.call_args_list], ['R3', 'X3'])
+        self.assertEqual([call.args[1] for call in writer.call_args_list], ['R3', 'X3'])
         self.assertEqual(len(gaps), 1)
         self.rows[7] = updated[2]
         del self.rows[2]
@@ -162,9 +168,9 @@ class HybridTests(unittest.TestCase):
     def test_moderation_or_deletion_prevents_stale_write(self):
         for current in ({}, {2: self.rows[2] | {'N': 'Опубликована'}}, {2: self.rows[2] | {'N': 'Отклонена'}}):
             with self.subTest(current=current), patch.object(monitor, 'snapshot', return_value=current), \
-                    patch.object(monitor, 'paste') as paste, self.assertLogs(level='WARNING'):
-                self.assertEqual(monitor._write_rows(None, self.rows, {2: {'Q': 'Старый текст'}}), {2})
-                paste.assert_not_called()
+                    patch.object(monitor, 'update_values') as writer, self.assertLogs(level='WARNING'):
+                self.assertEqual(self.real_write_sheet(self.rows, {2: {'Q': 'Старый текст'}}), {2})
+                writer.assert_not_called()
 
     def test_paused_search_resumes_without_losing_earlier_results(self):
         for i in range(3, 13):
@@ -268,9 +274,9 @@ class WatchTests(unittest.TestCase):
                                        'https://a.edu/', 'https://a.edu/apply'])
         self.assertEqual(data[2][:3], ['Б', '—', 'Ждём анонс'])
         saved = [data[0], data[2]]
-        with patch.object(monitor, '_watch_snapshot', return_value=saved), patch.object(monitor, '_sheet') as sheet:
+        with patch.object(monitor, '_watch_snapshot', return_value=saved), patch.object(monitor, 'update_values') as writer:
             monitor.sync_watch({5: {'B': 'Новое название', 'C': 'https://a.edu/apply/'}})
-            sheet.assert_not_called()
+            writer.assert_not_called()
 
     def test_waiting_lead_updates_without_entering_moderation(self):
         lead = dict(id=0, state='watch', set={'B': 'Летняя школа', 'D': '2027-01-10'},
@@ -326,6 +332,7 @@ class DiscoveryTests(unittest.TestCase):
         watch.write_text('Страницы школ\n\nУже в таблице\n\nОткрытый набор\n\nЗакрыто,', encoding='utf-8')
         self.enterContext(patch.multiple(monitor, LIST=watch, REPORTS=directory))
         self.enterContext(patch.object(monitor, 'snapshot', return_value={}))
+        self.real_write_sheet = monitor.write_sheet
         self.enterContext(patch.object(monitor, 'write_sheet', return_value=set()))
         self.enterContext(patch.object(telegram_feed, 'CHANNELS', ('Test', 'Offline')))
         self.enterContext(patch.object(requests, 'get', side_effect=[preview((8, 'Стажировка')), requests.Timeout()]))
@@ -388,10 +395,10 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_new_form_response_does_not_get_overwritten(self):
         existing = {2: {'B': 'Другой ответ', 'C': 'https://other.edu/'}}
-        with patch.object(monitor, 'snapshot', return_value=existing), patch.object(monitor, 'paste') as paste, \
+        with patch.object(monitor, 'snapshot', return_value=existing), patch.object(monitor, 'update_values') as writer, \
                 self.assertLogs(level='WARNING'):
-            self.assertEqual(monitor._write_rows(None, {}, {2: self.candidate['set']}), {2})
-            paste.assert_not_called()
+            self.assertEqual(self.real_write_sheet({}, {2: self.candidate['set']}), {2})
+            writer.assert_not_called()
 
     def test_quota_defers_jobs_until_service_timestamp(self):
         failure = monitor.subprocess.CompletedProcess([], 1, '', 'usage_limit_reached) retry-after=2099-12-01T10:00:00.000Z')

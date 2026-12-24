@@ -19,17 +19,27 @@
 
 Workflow делает всё сам:
 
-- устанавливает Python и `requests`;
+- устанавливает Python и зависимости из `requirements-site.txt`;
 - запускает тесты `site`;
-- получает публичный CSV вкладок Google Sheets;
+- получает вкладки Google Sheets через Sheets API с read-only сервисным аккаунтом;
 - создаёт `docs/data/programs.json`;
 - публикует `docs/`.
 
 Плановый запуск — раз в день. Изменения в `docs/`, `site/` и экспортере запускают публикацию автоматически.
 
-### Важное ограничение
+### Приватность таблицы
 
-Экспортер читает публичный CSV таблицы. Не добавляйте в сайт сервисный аккаунт или Google API key. Если таблица перестала быть доступна для чтения, workflow должен завершиться ошибкой, а не публиковать догадку.
+Рабочая таблица должна быть **закрыта от публичного доступа**. GitHub Actions читает её через секрет `GOOGLE_SERVICE_ACCOUNT_JSON`.
+
+1. В Google Cloud включите Google Sheets API.
+2. Создайте два сервисных аккаунта без лишних ролей: `viewer` для GitHub Actions и `editor` только для локального мониторинга.
+3. Поделитесь Google Sheets с email `viewer` на уровне **Viewer**, а `editor` — на уровне **Editor**.
+4. В GitHub откройте **Settings → Secrets and variables → Actions → New repository secret**.
+5. Назовите секрет `GOOGLE_SERVICE_ACCOUNT_JSON` и вставьте JSON только `viewer`.
+6. JSON `editor` храните только локально в `.secrets/`.
+7. Проверьте workflow ручным запуском.
+
+JSON сервисного аккаунта не добавляйте в репозиторий и не отправляйте администраторам. Если секрет отсутствует или таблица недоступна, workflow должен завершиться ошибкой, а не публиковать устаревшие или придуманные данные.
 
 ## 2. Google Apps Script
 
@@ -110,11 +120,16 @@ clasp push
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m playwright install chromium
+$env:GOOGLE_SERVICE_ACCOUNT_JSON = Get-Content .secrets\google-service-account-viewer.json -Raw
+$env:GOOGLE_SHEETS_EDITOR_JSON = Get-Content .secrets\google-service-account-editor.json -Raw
 python monitor.py
 ```
 
-Мониторинг читает публичные страницы и таблицу, пишет отчёты в `.monitor/`. Эта папка игнорируется Git и не должна отправляться в репозиторий.
+Положите два JSON сервисных аккаунта только локально: viewer в
+`.secrets/google-service-account-viewer.json`, editor в
+`.secrets/google-service-account-editor.json`. Папка игнорируется Git.
+GitHub Actions получает только viewer secret. Мониторинг читает приватную таблицу viewer-ключом,
+а изменения записывает editor-ключом через Sheets API. Не используйте editor JSON в GitHub Actions.
 
 ## 4. Обновление без простоя
 

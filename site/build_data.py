@@ -1,9 +1,7 @@
 """Build the public catalog. Never serve raw sheets, moderation fields or HTML."""
 
 import argparse
-import csv
 import hashlib
-import io
 import json
 import re
 import sys
@@ -16,11 +14,11 @@ import requests
 from facets import facets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from education import education
 from description import describe
+from education import education
+from sheets_client import values as sheet_values
 from telegram_feed import Preview
 
-SHEET = 'https://docs.google.com/spreadsheets/d/1yVMcDJEkDsE3RGo-yT6Ln5YNHpQCh3q2qn6JwCNEQ6Y/export'
 CHANNEL = 'ml_summer_schools'
 POST = re.compile(rf'https://t.me/{CHANNEL}/(\d+)/?')
 FIELDS = {
@@ -34,13 +32,14 @@ MONTHS = 'января февраля марта апреля мая июня и
 
 
 def sheet(gid, headers):
-    response = requests.get(SHEET, params={'format': 'csv', 'gid': gid}, timeout=30)
-    response.raise_for_status()
-    reader = csv.DictReader(io.StringIO(response.content.decode('utf-8-sig')))
-    missing = set(headers).difference(reader.fieldnames or [])
+    rows = sheet_values(gid)
+    if not rows:
+        return []
+    fieldnames = rows[0]
+    missing = set(headers).difference(fieldnames)
     if missing:
         raise ValueError(f'Нет колонок: {missing}')
-    return list(reader)
+    return [dict(zip(fieldnames, row + [''] * (len(fieldnames) - len(row)))) for row in rows[1:]]
 
 
 def parse_date(value):

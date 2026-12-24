@@ -1,7 +1,7 @@
 import { icon, setupAppearance } from './appearance.mjs';
 import { actions, esc, row, story } from './program.mjs';
 import { calendarHTML, fullDate, monthAt, today } from './calendar.mjs';
-import { API_BASE } from './runtime-config.mjs';
+import { API_BASE } from './runtime-config.mjs?v=3';
 
 const $ = selector => document.querySelector(selector);
 const headings = { catalog: 'Ближайшие дедлайны', calendar: 'Календарь дедлайнов', saved: 'Избранное', waiting: 'Ждём набор', archive: 'Прошедшие наборы' };

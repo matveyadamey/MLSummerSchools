@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Дедлайны школ и исследовательских стажировок по ML и ИИ. Условия для студентов из России, финансирование, документы и визы.">
+  <title>ML Schools — школы и стажировки</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;family=Inter:wght@400;500;600;700;800&amp;family=Source+Serif+4:wght@600;700&amp;display=swap">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="logo.png" type="image/png">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header><div class="wrap top">
+    <a class="brand" href="./" aria-label="ML Schools, главная"><img src="logo.png" alt="" width="36" height="36">ML Schools<span>.</span></a>
+    <nav aria-label="Разделы">
+      <a href="#catalog" data-view="catalog"><i data-icon="grid"></i>Каталог</a>
+      <a href="#calendar" data-view="calendar"><i data-icon="calendar"></i>Календарь</a>
+      <a href="#waiting" data-view="waiting"><i data-icon="clock"></i>Ждём набор</a>
+      <a href="#saved" data-view="saved"><i data-icon="bookmark"></i>Избранное<span id="saved-count"></span></a>
+    </nav>
+    <div class="actions">
+      <button id="appearance" class="icon-btn" popovertarget="themes" aria-label="Оформление" title="Оформление"><i data-icon="palette"></i></button>
+      <a href="https://t.me/ml_summer_schools" target="_blank" rel="noopener noreferrer" class="icon-btn telegram" aria-label="Telegram-канал" title="Telegram-канал"><i data-icon="telegram"></i></a>
+      <a class="btn primary suggest" href="https://docs.google.com/forms/d/e/1FAIpQLSdT-uWJEb2RIPnlps-JyRD84CP8QmeAmvIP0Ko_oH4HUZYFVw/viewform" target="_blank" rel="noopener noreferrer"><i data-icon="plus"></i>Предложить</a>
+    </div>
+  </div></header>
+  <section id="themes" popover class="popover" aria-label="Оформление">
+    <h3>Оформление</h3>
+    <div id="designs">
+      <button data-design="modern"><span></span>Modern AI</button>
+      <button data-design="academic"><span></span>Academic</button>
+      <button data-design="linear"><span></span>Linear</button>
+    </div>
+    <div class="segment" id="colors">
+      <button data-color="auto">Система</button><button data-color="light">Светлая</button><button data-color="dark">Тёмная</button>
+    </div>
+  </section>
+  <main class="wrap">
+    <div class="hero">
+      <div class="illustration" aria-hidden="true"></div>
+      <div class="intro">
+        <p class="sync"><span></span><time id="updated">Загружаем данные…</time></p>
+        <h1>Школы и стажировки <em>по ML/AI</em></h1>
+        <p class="subtitle">Для бакалавров, магистрантов и аспирантов. Условия участия, расходы и сроки подачи.</p>
+      </div>
+    </div>
+    <section aria-label="Поиск и фильтры" class="tools">
+      <div class="search-row">
+        <label class="search"><i data-icon="magnifier"></i><input id="search" type="search" placeholder="Программа, вуз, страна или тема" autocomplete="off" aria-label="Поиск по каталогу"><kbd>/</kbd></label>
+        <div id="kind" class="segment" role="group" aria-label="Тип программы">
+          <button data-kind="" aria-pressed="true">Все</button><button data-kind="Школа">Школы</button><button data-kind="Стажировка">Стажировки</button>
+        </div>
+      </div>
+      <div id="filters"></div>
+      <div id="selected"></div>
+      <p id="education-note" class="note" hidden>Уровень и курс определяем по описанию организатора. Без ограничений по курсу показываем все курсы бакалавриата. Выпускной или предпоследний без номера ищите в «Бакалавриат · все курсы». Сверьте требования к семестрам и дате выпуска в карточке.</p>
+    </section>
+    <section id="results" aria-labelledby="heading">
+      <div class="section-bar">
+        <h2 id="heading">Ближайшие дедлайны</h2><span id="count" aria-live="polite"></span>
+        <button id="sort"><i data-icon="sort"></i><span>Сначала ближайшие</span></button>
+      </div>
+      <p id="explanation" class="note" hidden></p>
+      <div id="calendar" hidden></div>
+      <div id="programs"></div>
+      <div id="empty" hidden></div>
+    </section>
+  </main>
+  <footer class="wrap"><span>ML Schools · <a href="https://t.me/ml_summer_schools" target="_blank" rel="noopener noreferrer">Telegram ↗</a></span><a href="#archive">Прошедшие наборы</a></footer>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="dialog-bar">
+      <button id="close" class="icon-btn" aria-label="Закрыть"><i data-icon="x"></i></button>
+      <button id="share" class="btn"><i data-icon="link"></i><span>Скопировать ссылку</span></button>
+      <button id="save" class="icon-btn" aria-label="В избранное"><i data-icon="bookmark"></i></button>
+    </div>
+    <div id="story"></div>
+    <div id="detail-actions"></div>
+  </dialog>
+</body>
+</html>

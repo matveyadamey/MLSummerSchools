@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ML Schools · редактор</title>
+  <style>
+    :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; color: #17213a; background: #f7f9fd; }
+    @media (prefers-color-scheme: dark) { :root { color: #eff3ff; background: #0c1220; } }
+    body { max-width: 900px; margin: 0 auto; padding: 28px 20px 60px; }
+    h1 { margin: 0 0 8px; } p { color: #627089; } label { display: grid; gap: 5px; margin: 14px 0; font-weight: 600; }
+    input, textarea, select, button { font: inherit; color: inherit; border: 1px solid #b8c2d4; border-radius: 7px; padding: 9px 10px; background: Canvas; }
+    textarea { min-height: 84px; resize: vertical; } button { cursor: pointer; font-weight: 650; } button.primary { color: white; background: #2857e9; border-color: #2857e9; }
+    .toolbar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; } .toolbar label { flex: 1 1 300px; margin: 0; }
+    #status { min-height: 1.5em; margin: 14px 0; } #editor { border-top: 1px solid #b8c2d4; margin-top: 22px; padding-top: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; } .wide { grid-column: 1 / -1; }
+    @media (max-width: 640px) { .grid { display: block; } }
+  </style>
+</head>
+<body>
+  <h1>ML Schools · редактор предложки</h1>
+  <p>Изменения записываются только в разрешённые поля исходной таблицы. Статус, Telegram-пост и служебные поля защищены.</p>
+  <div class="toolbar">
+    <label>Токен API <input id="token" type="password" autocomplete="off" placeholder="Токен из журнала enableApi"></label>
+    <button id="connect" class="primary">Подключить</button>
+  </div>
+  <p id="status" role="status"></p>
+  <label>Программа <select id="program" disabled><option value="">Сначала подключитесь</option></select></label>
+  <form id="editor" hidden>
+    <div id="fields" class="grid"></div>
+    <button class="primary" type="submit">Сохранить в таблицу</button>
+  </form>
+  <script>
+    const fields = [
+      ['Название школы', 'text'], ['Ссылка на официальную страницу', 'url'], ['Дедлайн подачи', 'text'],
+      ['Даты проведения, место', 'text'], ['Формат', 'text'], ['Кого берут', 'text'], ['Стоимость', 'text'],
+      ['Стоимость: подробности', 'textarea'], ['Тематика', 'text'], ['Что нужно для заявки, комментарий', 'textarea'],
+      ['Виза', 'text'], ['Источник информации о визе (URL)', 'url'], ['Теги (через пробел, например #рф #ML #зима)', 'text'],
+      ['Рекомендательное письмо', 'textarea'], ['Стипендия и поддержка', 'textarea'], ['Город, страна', 'text'],
+      ['Коротко о сути (1-2 предложения)', 'textarea'], ['Черновик поста', 'textarea'], ['Заметки модератора', 'textarea'],
+      ['Обложка: название', 'text'], ['Обложка: подпись', 'text'], ['Обложка: дедлайн', 'text'], ['Обложка: теги', 'text']
+    ];
+    const $ = id => document.getElementById(id);
+    const status = text => { $('status').textContent = text; };
+    const values = new Map();
+    let token = '';
+    fields.forEach(([name, type]) => {
+      const label = document.createElement('label');
+      if (type === 'textarea') label.className = 'wide';
+      label.append(name);
+      const input = document.createElement(type === 'textarea' ? 'textarea' : 'input');
+      input.name = name;
+      if (type !== 'textarea') input.type = type;
+      label.append(input);
+      $('fields').append(label);
+    });
+    function loadRows(rows) {
+      values.clear();
+      const select = $('program');
+      select.innerHTML = '<option value="">Выберите программу</option>';
+      rows.forEach(row => {
+        values.set(String(row.row), row);
+        const option = new Option(`${row.title} · строка ${row.row}`, row.row);
+        select.add(option);
+      });
+      select.disabled = false;
+      status(`Загружено программ: ${rows.length}`);
+    }
+    function connect() {
+      token = $('token').value.trim();
+      if (!token) return status('Введите токен.');
+      status('Загрузка…');
+      google.script.run.withSuccessHandler(loadRows).withFailureHandler(error => status(error.message)).apiAdminList(token);
+    }
+    $('connect').onclick = connect;
+    $('program').onchange = () => {
+      const row = values.get($('program').value);
+      $('editor').hidden = !row;
+      if (!row) return;
+      fields.forEach(([name]) => { document.querySelector(`[name="${CSS.escape(name)}"]`).value = row.fields[name] || ''; });
+    };
+    $('editor').onsubmit = event => {
+      event.preventDefault();
+      const row = values.get($('program').value);
+      if (!row) return;
+      const changed = {};
+      fields.forEach(([name]) => { changed[name] = document.querySelector(`[name="${CSS.escape(name)}"]`).value; });
+      status('Сохранение…');
+      google.script.run.withSuccessHandler(result => {
+        status(`Сохранено: строка ${result.row}, полей ${result.updated.length}. Новая карточка появится при следующем проходе мониторинга.`);
+        row.fields = changed;
+      }).withFailureHandler(error => status(error.message)).apiAdminUpdate(token, row.row, changed);
+    };
+  </script>
+</body>
+</html>

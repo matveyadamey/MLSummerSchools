@@ -1,0 +1,134 @@
+# Развёртывание
+
+Репозиторий разделён на два независимых контура:
+
+1. **GitHub Pages** — публичный каталог из `docs/`.
+2. **Google Apps Script** — рабочая таблица, Telegram-бот, API и редактор.
+
+Секреты хранятся только в Script Properties, локальном профиле `clasp` или секретах GitHub Actions. В исходники их не добавляем.
+
+## 1. GitHub Pages
+
+### Первый запуск
+
+1. Создайте репозиторий и отправьте исходники в ветку `main`.
+2. В GitHub откройте **Settings → Pages**.
+3. В **Build and deployment → Source** выберите **GitHub Actions**.
+4. Запустите workflow **Build and publish landing** через **Actions → Run workflow**.
+5. После зелёного запуска откройте URL из job `deploy`.
+
+Workflow делает всё сам:
+
+- устанавливает Python и `requests`;
+- запускает тесты `site`;
+- получает публичный CSV вкладок Google Sheets;
+- создаёт `docs/data/programs.json`;
+- публикует `docs/`.
+
+Плановый запуск — раз в день. Изменения в `docs/`, `site/` и экспортере запускают публикацию автоматически.
+
+### Важное ограничение
+
+Экспортер читает публичный CSV таблицы. Не добавляйте в сайт сервисный аккаунт или Google API key. Если таблица перестала быть доступна для чтения, workflow должен завершиться ошибкой, а не публиковать догадку.
+
+## 2. Google Apps Script
+
+### Создание проекта
+
+1. Откройте <https://script.google.com> и создайте standalone-проект.
+2. Добавьте файлы `predlozhka.gs`, `watchAlerts.gs`, `api.gs`, `admin.html` и `appsscript.json`.
+3. Включите **Services → Google Slides API**. Манифест уже содержит нужный advanced service.
+4. В **Project Settings** проверьте часовой пояс `Europe/Moscow`.
+
+Можно синхронизировать файлы через `clasp`:
+
+```powershell
+npm install -g @google/clasp
+clasp login
+Copy-Item .clasp.json.example .clasp.json
+# впишите scriptId своего Apps Script-проекта в .clasp.json
+clasp push
+```
+
+`.claspignore` оставляет для Apps Script только `.gs`, `admin.html` и `appsscript.json`; не удаляйте его перед `clasp push`. `.clasp.json` и `.clasprc.json` игнорируются Git. Файл `.clasprc.json` никогда не передавайте другим администраторам.
+
+### Инициализация таблицы и формы
+
+В редакторе Apps Script запускайте по порядку:
+
+1. `setup()` — создаёт форму и таблицу.
+2. `setupColumns()` — добавляет служебные колонки после появления первой строки формы.
+3. В **Project Settings → Script properties** задайте значения:
+   - `TELEGRAM_BOT_TOKEN` — токен бота;
+   - `ADMIN_CHAT_ID` — ID чата админов;
+   - `CHANNEL_ID` — ID канала;
+   - `WEB_APP_URL` — URL веб-приложения с `/exec`.
+4. `findChatId()` — найдите ID чата после сообщения в нём.
+5. Проверьте права бота в канале.
+
+Значения вводятся в Script Properties вручную. Не вставляйте их в `.gs`, README, issue или Telegram.
+
+### Веб-приложение и Telegram
+
+1. Выберите **Deploy → New deployment → Web app**.
+2. Выполнение: **от имени владельца проекта**.
+3. Доступ: **Anyone**, включая анонимных пользователей. Это требуется Telegram для webhook.
+4. Скопируйте URL с окончанием `/exec` в `WEB_APP_URL`.
+5. Запустите `enableModeration()`.
+6. Проверьте `checkWebhook()` и нажмите «Превью обложки».
+
+После каждого изменения `.gs`, `admin.html` или `appsscript.json` создавайте новую версию через **Deploy → Manage deployments → Edit → New version**. Простое сохранение кода не обновляет уже опубликованное веб-приложение.
+
+Не используйте `/dev` в Telegram. Не публикуйте полный webhook URL с `secret`.
+
+### API и редактор таблицы
+
+1. Убедитесь, что `api.gs` и `admin.html` находятся в том же Apps Script-проекте.
+2. Запустите `enableApi()`.
+3. Токен возьмите только из журнала Apps Script и передайте администраторам безопасным каналом.
+4. Редактор: `WEB_APP_URL?page=admin`.
+5. Публичный API: `WEB_APP_URL?action=catalog`.
+6. Для лендинга можно открыть `https://<pages-url>/?api=WEB_APP_URL`.
+
+Токен API не добавляйте в URL: редактор принимает его в форме, а сервер проверяет через `apiAdminList` и `apiAdminUpdate`. Через редактор нельзя менять статус, Telegram-пост и служебные поля.
+
+`PUBLIC_CATALOG_URL` — необязательное Script Property с URL публичного `programs.json`. Если оно задано, API возвращает этот проверенный каталог. Без него API отдаёт сокращённую безопасную выборку из таблицы.
+
+### Предупреждения
+
+Для предупреждений по листу «Наблюдение»:
+
+1. Добавьте `watchAlerts.gs`.
+2. Запустите `enableWatchAlerts()`.
+3. Проверьте сообщение в чате админов.
+
+Повторный запуск не создаёт второй триггер.
+
+## 3. Локальный мониторинг
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+python monitor.py
+```
+
+Мониторинг читает публичные страницы и таблицу, пишет отчёты в `.monitor/`. Эта папка игнорируется Git и не должна отправляться в репозиторий.
+
+## 4. Обновление без простоя
+
+1. Сначала измените код в отдельной ветке.
+2. Запустите тесты и `scripts/check_secrets.py`.
+3. Влейте изменения в `main` — GitHub Pages обновится workflow.
+4. Для Apps Script синхронизируйте код, создайте новую версию deployment и проверьте webhook.
+5. Откройте каталог, карточку программы и админ-редактор.
+6. Только после проверки включайте новые триггеры или модерацию.
+
+Перед обновлением Apps Script запишите даты запланированных постов. После новой версии проверьте, что webhook и триггеры не продублировались.
+
+## 5. Откат
+
+- **GitHub Pages:** верните последний рабочий commit в `main` или запустите workflow на нём.
+- **Apps Script:** в **Deploy → Manage deployments** выберите предыдущую рабочую версию.
+- **Утёкший токен:** немедленно выполните план ротации из [`SECURITY.md`](SECURITY.md), затем проверьте журнал изменений таблицы и Telegram webhook.

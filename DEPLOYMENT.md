@@ -118,7 +118,7 @@ clasp push
 Перед запуском восстановите `SKILL.md` и `schools.md` в `.cursor/skills/check-schools/` из закрытой резервной копии. В этих файлах находятся правила проверки и рабочий список программ. Не заменяйте список пустым: мониторинг синхронизирует его с таблицей. Для сайта и тестов эти файлы не нужны.
 
 ```powershell
-py -m venv .venv
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 $env:GOOGLE_SERVICE_ACCOUNT_JSON = Get-Content .secrets\google-service-account-viewer.json -Raw

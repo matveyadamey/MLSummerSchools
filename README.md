@@ -34,7 +34,7 @@ Windows PowerShell:
 Для тестов ключи не нужны. Для экспорта каталога положите ключ сервисного аккаунта Viewer в `.secrets/google-service-account-viewer.json`. Ключ Editor для сайта не нужен.
 
 ```powershell
-py -m venv .venv
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m unittest discover -s site

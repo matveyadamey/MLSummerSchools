@@ -76,7 +76,7 @@ jobs:
           if url and not re.fullmatch(r'https://script\.google\.com/macros/s/[\w-]+/exec', url):
               raise SystemExit('APPS_SCRIPT_WEB_APP_URL must be an Apps Script /exec URL.')
           with open('docs/runtime-config.mjs', 'w', encoding='utf-8') as file:
-              file.write('export const API_BASE = ' + json.dumps(url) + ';\n')
+              print('export const API_BASE = ' + json.dumps(url) + ';', file=file)
           PY
 
       - name: Upload Pages artifact

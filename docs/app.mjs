@@ -1,4 +1,4 @@
-import { icon, setupAppearance } from './appearance.mjs';
+import { icon, setupAppearance } from './appearance.mjs?v=2';
 import { actions, esc, row, story } from './program.mjs';
 import { calendarHTML, fullDate, monthAt, today } from './calendar.mjs';
 import { API_BASE } from './runtime-config.mjs?v=4';

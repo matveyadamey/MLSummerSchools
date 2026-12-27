@@ -15,7 +15,7 @@ const paths = {
   mode:'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM12 17v3m-4 0h8',
   sort:'M8 5h13M8 10h9M8 15h5M3 4v16l-2-3m2 3 3-3',
   link:'M10 14l4-4M7 11l-2 2a4 4 0 0 0 6 6l2-2M11 7l2-2a4 4 0 0 1 6 6l-2 2',
-  external:'M6 18 18 6M7 6h11v11', check:'M4 13l5 5L20 6',
+  external:'M6 18 18 6M7 6h11v11', sync:'M17 2l4 4-4 4M3 12a9 9 0 0 1 15.5-6.3L21 6M7 22l-4-4 4-4M21 12a9 9 0 0 1-15.5 6.3L3 18', check:'M4 13l5 5L20 6',
 };
 
 export function icon(name) {

@@ -188,8 +188,7 @@ dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: #0d162d60; backdrop-filter: blur(3px); }
 #account-dialog { width: min(520px, 100%); }
 #account-dialog .dialog-bar { padding: 18px 24px; }
-#account-content { flex: 1; overflow: auto; padding: 34px 30px 42px; scrollbar-width: none; -ms-overflow-style: none; }
-#account-content::-webkit-scrollbar { display: none; width: 0; height: 0; }
+#account-content { flex: 1; overflow: hidden; padding: 34px 30px 42px; }
 #account-content h3 { font-size: 25px; letter-spacing: -.035em; margin: 8px 0 10px; }
 #account-content p { color: var(--soft); line-height: 1.65; }
 .sync-intro, .sync-empty, .sync-connected { max-width: 430px; margin: 0 auto; }

@@ -233,14 +233,57 @@ function accountView(message = '') {
   const box = $('#account-content');
   if (!apiBase) {
     box.innerHTML = '<p>Для синхронизации между браузерами нужен API deployment Telegram. Избранное в этом браузере работает без входа.</p>';
+      <div class="sync-visual sync-visual-local" aria-hidden="true">
+        <div class="sync-orbit orbit-one"></div>
+        <div class="sync-orbit orbit-two"></div>
+        <div class="sync-mark">${icon('bookmark')}</div>
+      </div>
+      <span class="sync-kicker">Только на этом устройстве</span>
+      <h3>Избранное уже сохранено</h3>
+      <p>Сайт работает в гостевом режиме. Закладки остаются в этом браузере и не требуют регистрации.</p>
+      <div class="sync-local-card">
+        <div class="sync-local-copy"><span class="sync-live-dot"></span><b>Локальное избранное</b><span>сохранено в браузере</span></div>
+        <strong>${saved.size}</strong>
+        <span>${saved.size === 1 ? 'программа' : saved.size >= 2 && saved.size <= 4 ? 'программы' : 'программ'}</span>
+      </div>
+      <div class="sync-benefits">
+        <div><span class="sync-benefit-icon">${icon('check')}</span><span><b>Без аккаунта</b><small>Можно пользоваться сразу</small></span></div>
+        <div><span class="sync-benefit-icon">${icon('bookmark')}</span><span><b>Сохранение на устройстве</b><small>Данные не уходят в сеть</small></span></div>
+      </div>
+      <p class="sync-footnote">Синхронизация между устройствами будет доступна после подключения Telegram.</p>
   } else if (session) {
     box.innerHTML = `<p>Вы вошли. Избранное синхронизируется между браузерами.</p><button class="btn" id="logout">Выйти</button>${message ? `<p role="status">${esc(message)}</p>` : ''}`;
+      <div class="sync-visual sync-visual-connected" aria-hidden="true">
+        <div class="sync-orbit orbit-one"></div>
+        <div class="sync-orbit orbit-two"></div>
+        <div class="sync-mark">${icon('check')}</div>
+      </div>
+      <span class="sync-kicker">Синхронизация включена</span>
+      <h3>Избранное всегда под рукой</h3>
+      <p>Закладки сохранены в приватном хранилище и доступны в любом браузере.</p>
+      <div class="sync-stat"><strong>${saved.size}</strong><span>${saved.size === 1 ? 'программа' : saved.size >= 2 && saved.size <= 4 ? 'программы' : 'программ'} синхронизируется</span></div>
+      <div class="sync-cloud-status"><span class="sync-live-dot"></span><b>Все изменения сохраняются автоматически</b></div>
     $('#logout').onclick = async () => {
       try { await apiRequest('favorite_logout', {method: 'POST', body: JSON.stringify({session})}); } catch {}
       session = ''; localStorage.removeItem(sessionKey); accountView('Вы вышли.');
     };
   } else {
     box.innerHTML = `<p>Отправьте боту команду <code>/login CODE</code>.</p><div id="login-state">${esc(message || 'Нажмите кнопку, чтобы получить код.')}</div><button class="btn primary" id="login-start">Получить код</button>`;
+      <div class="sync-visual" aria-hidden="true">
+        <div class="sync-orbit orbit-one"></div>
+        <div class="sync-orbit orbit-two"></div>
+        <div class="sync-mark telegram-mark">${icon('telegram')}</div>
+      </div>
+      <h3>Избранное на всех устройствах</h3>
+      <p>Подключите Telegram — и закладки будут доступны на телефоне и компьютере.</p>
+      <div class="sync-device-card">
+        <div class="sync-device-card-head"><b>Одна коллекция</b><span>синхронизация</span></div>
+        <div class="sync-devices"><span>Этот браузер</span><i>↔</i><span>Telegram</span></div>
+      </div>
+      <li><b>Получите код</b><span>Одноразовый код действует 10 минут.</span></li>
+    <div id="login-state" class="sync-state" aria-live="polite">${esc(message || 'Нажмите кнопку, чтобы начать.')}</div>
+    <button class="btn primary sync-start" id="login-start">${icon('telegram')}Подключить Telegram</button>
+    <p class="sync-footnote">Не запрашиваем пароль, номер телефона или доступ к чатам.</p>`;
     $('#login-start').onclick = startLogin;
   }
 }

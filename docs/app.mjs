@@ -281,10 +281,7 @@ function accountView(message = '') {
       <span class="sync-kicker">Telegram · без пароля</span>
       <h3>Избранное на всех устройствах</h3>
       <p>Подключите Telegram — и закладки будут доступны на телефоне и компьютере.</p>
-      <div class="sync-device-card">
-        <div class="sync-device-card-head"><b>Одна коллекция</b><span>синхронизация</span></div>
-        <div class="sync-devices"><span>Этот браузер</span><i>↔</i><span>Telegram</span></div>
-      </div>
+
     </div>
     <ol class="sync-steps">
       <li><b>Получите код</b><span>Одноразовый код действует 10 минут.</span></li>

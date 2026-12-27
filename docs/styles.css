@@ -192,15 +192,15 @@ dialog::backdrop { background: #0d162d60; backdrop-filter: blur(3px); }
 #account-content h3 { font-size: 25px; letter-spacing: -.035em; margin: 8px 0 10px; }
 #account-content p { color: var(--soft); line-height: 1.65; }
 .sync-intro, .sync-empty, .sync-connected { max-width: 430px; margin: 0 auto; }
-.sync-mark { width: 58px; height: 58px; display: grid; place-items: center; color: var(--accent); background: var(--tint); border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line)); border-radius: 18px; }
-.sync-mark .icon { width: 28px; height: 28px; }
+.sync-mark { width: 74px; height: 74px; display: grid; place-items: center; color: var(--accent); background: var(--tint); border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); border-radius: 22px; box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 12%, transparent); }
+.sync-mark .icon { width: 35px; height: 35px; }
 .telegram-mark { color: #168bd0; background: color-mix(in srgb, #168bd0 10%, var(--surface)); border-color: color-mix(in srgb, #168bd0 20%, var(--line)); }
-.sync-visual { position: relative; width: 146px; height: 92px; display: grid; place-items: center; margin: 0 0 3px -15px; }
+.sync-visual { position: relative; width: 176px; height: 112px; display: grid; place-items: center; margin: 0 0 3px -15px; }
 .sync-visual .sync-mark { position: relative; z-index: 1; }
 .sync-orbit { position: absolute; border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line)); border-radius: 999px; transform: rotate(-24deg); }
 .sync-orbit::after { content: ''; position: absolute; width: 6px; height: 6px; right: 9px; top: -3px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--tint); }
-.orbit-one { width: 118px; height: 48px; }
-.orbit-two { width: 144px; height: 68px; opacity: .48; transform: rotate(24deg); }
+.orbit-one { width: 150px; height: 60px; }
+.orbit-two { width: 176px; height: 82px; opacity: .48; transform: rotate(24deg); }
 .sync-visual-local .sync-orbit { color: var(--accent); }
 .sync-visual-connected .sync-orbit { color: var(--green); border-color: color-mix(in srgb, var(--green) 25%, var(--line)); }
 .sync-visual-connected .sync-orbit::after { background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 12%, transparent); }

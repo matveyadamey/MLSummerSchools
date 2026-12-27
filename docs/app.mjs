@@ -230,9 +230,10 @@ function navigate() {
 }
 
 function accountView(message = '') {
+  clearTimeout(loginTimer);
   const box = $('#account-content');
   if (!apiBase) {
-    box.innerHTML = '<p>Для синхронизации между браузерами нужен API deployment Telegram. Избранное в этом браузере работает без входа.</p>';
+    box.innerHTML = `<div class="sync-empty">
       <div class="sync-visual sync-visual-local" aria-hidden="true">
         <div class="sync-orbit orbit-one"></div>
         <div class="sync-orbit orbit-two"></div>
@@ -251,8 +252,9 @@ function accountView(message = '') {
         <div><span class="sync-benefit-icon">${icon('bookmark')}</span><span><b>Сохранение на устройстве</b><small>Данные не уходят в сеть</small></span></div>
       </div>
       <p class="sync-footnote">Синхронизация между устройствами будет доступна после подключения Telegram.</p>
+    </div>`;
   } else if (session) {
-    box.innerHTML = `<p>Вы вошли. Избранное синхронизируется между браузерами.</p><button class="btn" id="logout">Выйти</button>${message ? `<p role="status">${esc(message)}</p>` : ''}`;
+    box.innerHTML = `<div class="sync-connected">
       <div class="sync-visual sync-visual-connected" aria-hidden="true">
         <div class="sync-orbit orbit-one"></div>
         <div class="sync-orbit orbit-two"></div>
@@ -263,24 +265,32 @@ function accountView(message = '') {
       <p>Закладки сохранены в приватном хранилище и доступны в любом браузере.</p>
       <div class="sync-stat"><strong>${saved.size}</strong><span>${saved.size === 1 ? 'программа' : saved.size >= 2 && saved.size <= 4 ? 'программы' : 'программ'} синхронизируется</span></div>
       <div class="sync-cloud-status"><span class="sync-live-dot"></span><b>Все изменения сохраняются автоматически</b></div>
+      <button class="btn sync-logout" id="logout">Выйти из синхронизации</button>${message ? `<p class="sync-message" role="status">${esc(message)}</p>` : ''}
+    </div>`;
     $('#logout').onclick = async () => {
       try { await apiRequest('favorite_logout', {method: 'POST', body: JSON.stringify({session})}); } catch {}
       session = ''; localStorage.removeItem(sessionKey); accountView('Вы вышли.');
     };
   } else {
-    box.innerHTML = `<p>Отправьте боту команду <code>/login CODE</code>.</p><div id="login-state">${esc(message || 'Нажмите кнопку, чтобы получить код.')}</div><button class="btn primary" id="login-start">Получить код</button>`;
+    box.innerHTML = `<div class="sync-intro">
       <div class="sync-visual" aria-hidden="true">
         <div class="sync-orbit orbit-one"></div>
         <div class="sync-orbit orbit-two"></div>
         <div class="sync-mark telegram-mark">${icon('telegram')}</div>
       </div>
+      <span class="sync-kicker">Telegram · без пароля</span>
       <h3>Избранное на всех устройствах</h3>
       <p>Подключите Telegram — и закладки будут доступны на телефоне и компьютере.</p>
       <div class="sync-device-card">
         <div class="sync-device-card-head"><b>Одна коллекция</b><span>синхронизация</span></div>
         <div class="sync-devices"><span>Этот браузер</span><i>↔</i><span>Telegram</span></div>
       </div>
+    </div>
+    <ol class="sync-steps">
       <li><b>Получите код</b><span>Одноразовый код действует 10 минут.</span></li>
+      <li><b>Отправьте его боту</b><span>В Telegram напишите <code>/login КОД</code>.</span></li>
+      <li><b>Готово</b><span>Локальные и серверные закладки объединятся.</span></li>
+    </ol>
     <div id="login-state" class="sync-state" aria-live="polite">${esc(message || 'Нажмите кнопку, чтобы начать.')}</div>
     <button class="btn primary sync-start" id="login-start">${icon('telegram')}Подключить Telegram</button>
     <p class="sync-footnote">Не запрашиваем пароль, номер телефона или доступ к чатам.</p>`;
@@ -289,10 +299,21 @@ function accountView(message = '') {
 }
 async function startLogin() {
   const state = $('#login-state');
-  $('#login-start').disabled = true;
+  const button = $('#login-start');
+  button.disabled = true;
+  state.innerHTML = '<span class="sync-spinner"></span> Создаём одноразовый код…';
   try {
     const result = await apiRequest('favorite_auth_start');
-    state.innerHTML = `Код: <strong>${esc(result.code)}</strong><br><a href="${esc(result.bot_url)}" target="_blank" rel="noopener noreferrer">Открыть Telegram-бота</a><br>Код действует до ${esc(result.expires_at)}`;
+    const bot = result.bot_url ? `<a class="btn sync-telegram" href="${esc(result.bot_url)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Открыть Telegram</a>` : '';
+    state.innerHTML = `<div class="sync-code-card"><span>Ваш одноразовый код</span><strong>${esc(result.code)}</strong><button class="sync-copy" id="copy-login-code">Скопировать код</button></div>
+      <div class="sync-next"><b>Отправьте боту:</b><code>/login ${esc(result.code)}</code>${bot}</div>
+      <p class="sync-wait"><span class="sync-spinner"></span> Ждём подтверждение в Telegram · код действует 10 минут</p>`;
+    $('#copy-login-code').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(result.code);
+        $('#copy-login-code').textContent = 'Код скопирован';
+      } catch { window.prompt('Скопируйте код', result.code); }
+    };
     const check = async () => {
       try {
         const status = await apiRequest('favorite_auth_status&login_id=' + encodeURIComponent(result.login_id));
@@ -300,10 +321,16 @@ async function startLogin() {
           session = status.session; localStorage.setItem(sessionKey, session);
           await syncFavorites(); accountView('Избранное объединено.');
         } else loginTimer = setTimeout(check, 2000);
-      } catch { state.textContent = 'Не удалось проверить статус входа.'; }
+      } catch (error) {
+        state.innerHTML = `<p class="sync-error" role="status">${esc(error.message)}</p>`;
+        button.disabled = false;
+      }
     };
     check();
-  } catch (error) { state.textContent = error.message; $('#login-start').disabled = false; }
+  } catch (error) {
+    state.innerHTML = `<p class="sync-error" role="status">${esc(error.message)}</p>`;
+    button.disabled = false;
+  }
 }
 
 function bindNavigation() {
@@ -344,7 +371,7 @@ function bindNavigation() {
     } catch { window.prompt('Скопируйте ссылку', url); }
   };
   $('#account').onclick = () => { accountView(); $('#account-dialog').showModal(); };
-  $('#account-close').onclick = () => $('#account-dialog').close();
+  $('#account-close').onclick = () => { clearTimeout(loginTimer); $('#account-dialog').close(); };
 }
 
 async function init() {

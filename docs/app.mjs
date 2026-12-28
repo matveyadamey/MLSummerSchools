@@ -304,11 +304,11 @@ async function startLogin() {
     if (!result.bot_url) throw new Error('Ссылка на Telegram недоступна.');
     const botLink = result.bot_url + (result.bot_url.includes('?') ? '&' : '?') +
       'start=' + encodeURIComponent(result.code);
-    state.innerHTML = `<p class="sync-wait"><span class="sync-spinner"></span> Открываем Telegram…</p>
+    state.innerHTML = `<p class="sync-wait"><span class="sync-spinner"></span> Нажмите кнопку — Telegram откроется с готовым кодом.</p>
       <a class="btn sync-telegram" href="${esc(botLink)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Открыть Telegram</a>`;
     button.innerHTML = `${icon('telegram')}Открыть Telegram`;
     button.disabled = false;
-    button.onclick = () => { window.location.assign(botLink); };
+    button.onclick = () => { window.open(botLink, '_blank', 'noopener,noreferrer'); };
     const check = async () => {
       try {
         const status = await apiRequest('favorite_auth_status&login_id=' + encodeURIComponent(result.login_id));
@@ -322,7 +322,6 @@ async function startLogin() {
       }
     };
     check();
-    window.location.assign(botLink);
   } catch (error) {
     state.innerHTML = `<p class="sync-error" role="status">${esc(error.message)}</p>`;
     button.disabled = false;

@@ -525,12 +525,14 @@ function favoriteBotSession_(chatId) {
 
 function favoriteBotMenuKeyboard_() {
   return [
-    [{ text: '⭐ Моё избранное', callback_data: 'fav:list:0' }],
     [
-      { text: '🔎 Найти программу', callback_data: 'fav:search' },
-      { text: '⚙ Фильтры', callback_data: 'fav:filters' }
+      { text: '⭐ Избранное', callback_data: 'fav:list:0' },
+      { text: '🔎 Найти', callback_data: 'fav:search' }
     ],
-    [{ text: '🌐 Открыть сайт', url: favoriteBotSiteUrl_() }]
+    [
+      { text: '⚙ Фильтры', callback_data: 'fav:filters' },
+      { text: '🌐 Сайт', url: favoriteBotSiteUrl_() }
+    ]
   ];
 }
 
@@ -538,7 +540,7 @@ function favoriteBotMenuResult_() {
   return {
     ok: true,
     handled: true,
-    reply: 'Что сделать с избранным?',
+    reply: 'ML Schools\n\nВыберите раздел:',
     keyboard: favoriteBotMenuKeyboard_()
   };
 }
@@ -677,7 +679,7 @@ function favoriteBotFilterValuesResult_(chatId, state, field) {
 
 function favoriteBotButtonTitle_(program) {
   var title = String(program.title || 'программа').trim();
-  return title.length > 34 ? title.slice(0, 31) + '…' : title;
+  return title.length > 28 ? title.slice(0, 25) + '…' : title;
 }
 
 function favoriteBotFormatProgram_(program, number) {
@@ -711,7 +713,9 @@ function favoriteBotRenderResults_(chatId, state) {
     }
   });
   if (!pageItems.length) {
-    text += '\n\nНичего не найдено.';
+    text += state.mode == 'favorites'
+      ? '\n\nПока пусто. Нажмите «🔎 Поиск», чтобы найти программу.'
+      : '\n\nНичего не найдено. Попробуйте другой запрос или фильтр.';
   } else {
     text += '\n\n' + pageItems.map(function (program, index) {
       return favoriteBotFormatProgram_(program, start + index + 1);
@@ -719,16 +723,18 @@ function favoriteBotRenderResults_(chatId, state) {
   }
 
   var keyboard = [];
-  pageItems.forEach(function (program) {
+  pageItems.forEach(function (program, index) {
     var id = String(program.id);
+    var number = start + index + 1;
     keyboard.push([
       {
-        text: state.mode == 'favorites' || ids[id]
-          ? '🗑 Удалить: ' + favoriteBotButtonTitle_(program)
-          : '➕ Добавить: ' + favoriteBotButtonTitle_(program),
-        callback_data: (state.mode == 'favorites' || ids[id] ? 'fav:del:' : 'fav:add:') + id
+        text: number + ' · ' + favoriteBotButtonTitle_(program),
+        url: favoriteBotProgramUrl_(program)
       },
-      { text: '↗ Карточка', url: favoriteBotProgramUrl_(program) }
+      {
+        text: state.mode == 'favorites' || ids[id] ? '🗑' : '➕',
+        callback_data: (state.mode == 'favorites' || ids[id] ? 'fav:del:' : 'fav:add:') + id
+      }
     ]);
   });
   var nav = [];
@@ -740,8 +746,14 @@ function favoriteBotRenderResults_(chatId, state) {
     { text: '🔎 Поиск', callback_data: 'fav:search' },
     { text: '⚙ Фильтры', callback_data: 'fav:filters' }
   ]);
-  if (state.mode == 'favorites') keyboard.push([{ text: '◀ Меню', callback_data: 'fav:menu' }]);
-  else keyboard.push([{ text: '⭐ Моё избранное', callback_data: 'fav:list:0' }]);
+  if (state.mode == 'favorites') {
+    keyboard.push([{ text: '← Меню', callback_data: 'fav:menu' }]);
+  } else {
+    keyboard.push([
+      { text: '⭐ Избранное', callback_data: 'fav:list:0' },
+      { text: '← Меню', callback_data: 'fav:menu' }
+    ]);
+  }
   return { ok: true, handled: true, reply: text, keyboard: keyboard };
 }
 
@@ -749,8 +761,8 @@ function favoriteBotSearchPromptResult_() {
   return {
     ok: true,
     handled: true,
-    reply: 'Напишите запрос командой:\n/search слово или несколько слов\n\nНапример: /search онлайн NLP',
-    keyboard: [[{ text: '◀ Меню', callback_data: 'fav:menu' }]]
+    reply: '🔎 Поиск\n\nВведите команду:\n/search слово или несколько слов\n\nНапример: /search онлайн NLP',
+    keyboard: [[{ text: '← Меню', callback_data: 'fav:menu' }]]
   };
 }
 

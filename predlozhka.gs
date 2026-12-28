@@ -400,9 +400,7 @@ function doPost(e) {
           text: favoriteResult.reply,
           disable_web_page_preview: true
         };
-        if (favoriteResult.keyboard) {
-          favoritePayload.reply_markup = { inline_keyboard: favoriteResult.keyboard };
-        }
+        if (favoriteResult.parse_mode) favoritePayload.parse_mode = favoriteResult.parse_mode;
         tg('sendMessage', favoritePayload);
       } catch (err) {
         Logger.log('Ответ бота избранного: ' + err.message);
@@ -410,16 +408,7 @@ function doPost(e) {
     }
     return ok;
   }
-  if (update.callback_query && prop('FAVORITES_ENABLED') == '1' &&
-      String(update.callback_query.data || '').indexOf('fav:') == 0) {
-    try {
-      favoriteHandleFavoriteCallback_(update.callback_query);
-    } catch (err) {
-      Logger.log('Обработка кнопки избранного: ' + err.message);
-      favoriteBotAnswerCallback_(update.callback_query.id, 'Не удалось обработать запрос.');
-    }
-    return ok;
-  }
+
   if (prop('MODERATION') != '1') return ok;
   var q = update.callback_query;
   if (!q || !q.message || String(q.message.chat.id) != need('ADMIN_CHAT_ID')) return ok;

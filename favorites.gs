@@ -162,8 +162,7 @@ function favoriteWebhookUrl_() {
 }
 
 function favoriteConfigureWebhook_() {
-  var updates = ['message'];
-  if (favoriteProperty_('FAVORITES_ENABLED') == '1') updates.push('callback_query');
+  var updates = prop('MODERATION') == '1' ? ['message', 'callback_query'] : ['message'];
   tg('setWebhook', {
     url: favoriteWebhookUrl_(),
     allowed_updates: updates,
@@ -415,26 +414,23 @@ function favoriteHandleLoginMessage_(message) {
 
   var command = match[1].toLowerCase();
   var argument = String(match[2] || '').trim();
+  var chatId = String(message.chat.id);
+
   if (command == 'start' && (/^login_[0-9]{8}$/i.test(argument) || /^[0-9]{8}$/.test(argument))) {
     var code = /^login_/i.test(argument) ? argument.slice('login_'.length) : argument;
-    var linked = favoriteLinkLoginCode_(code, message.chat.id);
-    return {
-      ok: true,
-      handled: true,
-      linked: linked.linked,
-      reply: linked.reply,
-      keyboard: linked.linked ? favoriteBotMenuKeyboard_() : null
-    };
+    var linked = favoriteLinkLoginCode_(code, chatId);
+    if (!linked.linked) return { ok: true, handled: true, reply: linked.reply };
+    var linkedList = favoriteBotFavoritesResult_(chatId);
+    linkedList.reply = linked.reply + '\n\n' + linkedList.reply;
+    return linkedList;
   }
 
   if (command == 'start' || command == 'help') {
-    var session = favoriteBotSession_(message.chat.id);
-    if (session) return favoriteBotMenuResult_();
+    if (favoriteBotSession_(chatId)) return favoriteBotFavoritesResult_(chatId);
     return {
       ok: true,
       handled: true,
-      reply: 'Привет! Подключите Telegram на сайте, чтобы управлять избранным. ' +
-        'После подключения доступны команды /favorites и /search.'
+      reply: 'Привет! Откройте сайт и подключите Telegram, чтобы увидеть избранное.'
     };
   }
 
@@ -442,32 +438,23 @@ function favoriteHandleLoginMessage_(message) {
     if (!/^[0-9]{8}$/.test(argument)) {
       return { ok: true, handled: true, reply: 'Используйте кнопку «Подключить Telegram» на сайте.' };
     }
-    var linked = favoriteLinkLoginCode_(argument, message.chat.id);
-    return {
-      ok: true,
-      handled: true,
-      linked: linked.linked,
-      reply: linked.reply,
-      keyboard: linked.linked ? favoriteBotMenuKeyboard_() : null
-    };
+    var login = favoriteLinkLoginCode_(argument, chatId);
+    if (!login.linked) return { ok: true, handled: true, reply: login.reply };
+    var loginList = favoriteBotFavoritesResult_(chatId);
+    loginList.reply = login.reply + '\n\n' + loginList.reply;
+    return loginList;
   }
 
-  var result = favoriteBotCommand_(command, argument, message.chat.id);
-  if (result) return result;
+  if (command == 'favorites' || command == 'list' || command == 'saved') {
+    if (!favoriteBotSession_(chatId)) {
+      return { ok: true, handled: true, reply: 'Сначала подключите Telegram на сайте.' };
+    }
+    return favoriteBotFavoritesResult_(chatId);
+  }
   return { ok: true, handled: false };
 }
 
-var FAVORITE_BOT_PAGE_SIZE_ = 5;
-var FAVORITE_BOT_STATE_TTL_SECONDS_ = 900;
 var FAVORITE_BOT_SITE_URL_ = 'https://matveyadamey.github.io/MLSummerSchools/';
-var FAVORITE_BOT_FILTERS_ = [
-  { key: 'kind', label: 'Тип' },
-  { key: 'mode', label: 'Формат' },
-  { key: 'countries', label: 'Страна' },
-  { key: 'subjects', label: 'Тематика' },
-  { key: 'funding', label: 'Финансирование' },
-  { key: 'levels', label: 'Образование' }
-];
 
 function favoriteBotSiteUrl_() {
   var url = favoriteProperty_('FAVORITES_SITE_URL') ||
@@ -477,36 +464,6 @@ function favoriteBotSiteUrl_() {
 
 function favoriteBotProgramUrl_(program) {
   return favoriteBotSiteUrl_() + '#program/' + encodeURIComponent(String(program.id));
-}
-
-function favoriteBotStateKey_(chatId) {
-  return 'favorite_bot_state_' + String(chatId);
-}
-
-function favoriteBotDefaultState_() {
-  return { mode: 'favorites', query: '', filters: {}, page: 0 };
-}
-
-function favoriteBotLoadState_(chatId) {
-  var raw = CacheService.getScriptCache().get(favoriteBotStateKey_(chatId));
-  if (!raw) return favoriteBotDefaultState_();
-  try {
-    var state = JSON.parse(raw);
-    if (!state || typeof state != 'object') return favoriteBotDefaultState_();
-    if (!state.filters || typeof state.filters != 'object') state.filters = {};
-    if (!state.mode) state.mode = 'favorites';
-    if (!state.query) state.query = '';
-    if (!Number.isInteger(state.page) || state.page < 0) state.page = 0;
-    return state;
-  } catch (err) {
-    return favoriteBotDefaultState_();
-  }
-}
-
-function favoriteBotSaveState_(chatId, state) {
-  CacheService.getScriptCache().put(
-    favoriteBotStateKey_(chatId), JSON.stringify(state), FAVORITE_BOT_STATE_TTL_SECONDS_
-  );
 }
 
 function favoriteBotSession_(chatId) {
@@ -523,396 +480,56 @@ function favoriteBotSession_(chatId) {
   return null;
 }
 
-function favoriteBotMenuKeyboard_() {
-  return [
-    [
-      { text: '⭐ Избранное', callback_data: 'fav:list:0' },
-      { text: '🔎 Найти', callback_data: 'fav:search' }
-    ],
-    [
-      { text: '⚙ Фильтры', callback_data: 'fav:filters' },
-      { text: '🌐 Сайт', url: favoriteBotSiteUrl_() }
-    ]
-  ];
+function favoriteBotHtml_(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-function favoriteBotMenuResult_() {
-  return {
-    ok: true,
-    handled: true,
-    reply: 'ML Schools\n\nВыберите раздел:',
-    keyboard: favoriteBotMenuKeyboard_()
-  };
-}
-
-function favoriteBotFilter_(key) {
-  for (var i = 0; i < FAVORITE_BOT_FILTERS_.length; i++) {
-    if (FAVORITE_BOT_FILTERS_[i].key == key) return FAVORITE_BOT_FILTERS_[i];
-  }
-  return null;
-}
-
-function favoriteBotProgramValues_(program, field) {
-  var value = program[field];
-  if (value === undefined || value === null) return [];
-  if (Array.isArray(value)) return value.map(function (item) { return String(item); }).filter(String);
-  return String(value).trim() ? [String(value).trim()] : [];
-}
-
-function favoriteBotNormalize_(value) {
-  return String(value || '').toLowerCase().replace(/ё/g, 'е');
-}
-
-function favoriteBotProgramText_(program) {
-  return favoriteBotNormalize_([
-    program.title, program.deadline, program.dates_place, program.format,
-    program.audience, program.cost, program.mode, program.kind,
-    favoriteBotProgramValues_(program, 'countries').join(' '),
-    favoriteBotProgramValues_(program, 'subjects').join(' '),
-    favoriteBotProgramValues_(program, 'funding').join(' '),
-    favoriteBotProgramValues_(program, 'levels').join(' ')
-  ].join(' '));
-}
-
-function favoriteBotMatches_(program, state) {
-  var query = favoriteBotNormalize_(state.query).trim();
-  if (query) {
-    var text = favoriteBotProgramText_(program);
-    var words = query.split(/\s+/);
-    for (var i = 0; i < words.length; i++) {
-      if (words[i] && text.indexOf(words[i]) == -1) return false;
-    }
-  }
-  var filters = state.filters || {};
-  var keys = Object.keys(filters);
-  for (var j = 0; j < keys.length; j++) {
-    var selected = String(filters[keys[j]] || '');
-    if (!selected) continue;
-    var values = favoriteBotProgramValues_(program, keys[j]);
-    var found = values.some(function (value) {
-      return favoriteBotNormalize_(value) == favoriteBotNormalize_(selected);
-    });
-    if (!found) return false;
-  }
-  return true;
-}
-
-function favoriteBotFilterOptions_(catalog, field) {
-  var counts = {};
-  catalog.forEach(function (program) {
-    favoriteBotProgramValues_(program, field).forEach(function (value) {
-      counts[value] = (counts[value] || 0) + 1;
-    });
-  });
-  return Object.keys(counts).sort(function (a, b) {
-    return counts[b] - counts[a] || a.localeCompare(b, 'ru');
-  }).slice(0, 24);
-}
-
-function favoriteBotOptionsKey_(chatId) {
-  return 'favorite_bot_options_' + String(chatId);
-}
-
-function favoriteBotSaveOptions_(chatId, field, values) {
-  CacheService.getScriptCache().put(
-    favoriteBotOptionsKey_(chatId),
-    JSON.stringify({ field: field, values: values }),
-    FAVORITE_BOT_STATE_TTL_SECONDS_
-  );
-}
-
-function favoriteBotLoadOptions_(chatId) {
-  var raw = CacheService.getScriptCache().get(favoriteBotOptionsKey_(chatId));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch (err) {
-    return null;
-  }
-}
-
-function favoriteBotFilterMenuResult_(chatId, state) {
+function favoriteBotFavoritesResult_(chatId) {
+  var ids = favoriteIdsForSession_(chatId);
   var catalog = favoriteCatalog_();
-  var available = FAVORITE_BOT_FILTERS_.filter(function (filter) {
-    return favoriteBotFilterOptions_(catalog, filter.key).length > 0;
+  var byId = {};
+  catalog.forEach(function (program) { byId[String(program.id)] = program; });
+  var rows = [];
+  ids.forEach(function (id) {
+    var program = byId[id];
+    if (!program) return;
+    var deadline = program.deadline ? String(program.deadline) : 'срок не указан';
+    rows.push(
+      '<a href="' + favoriteBotHtml_(favoriteBotProgramUrl_(program)) + '">' +
+      favoriteBotHtml_(program.title || 'Без названия') + '</a>' +
+      '\nДедлайн: ' + favoriteBotHtml_(deadline)
+    );
   });
-  var active = [];
-  Object.keys(state.filters || {}).forEach(function (key) {
-    var filter = favoriteBotFilter_(key);
-    if (filter && state.filters[key]) active.push(filter.label + ': ' + state.filters[key]);
-  });
-  var text = available.length ? 'Выберите фильтр' : 'Для этого каталога фильтры пока недоступны.';
-  if (active.length) text += '\n\nАктивно:\n' + active.join('\n');
-  var keyboard = [];
-  for (var i = 0; i < available.length; i += 2) {
-    var row = [{ text: available[i].label, callback_data: 'fav:filter:' + available[i].key }];
-    if (available[i + 1]) {
-      row.push({ text: available[i + 1].label, callback_data: 'fav:filter:' + available[i + 1].key });
-    }
-    keyboard.push(row);
-  }
-  keyboard.push([{ text: '🧹 Сбросить фильтры', callback_data: 'fav:reset' }]);
-  keyboard.push([{ text: '◀ К списку', callback_data: 'fav:render' }]);
-  return { ok: true, handled: true, reply: text, keyboard: keyboard };
-}
 
-function favoriteBotFilterValuesResult_(chatId, state, field) {
-  var catalog = favoriteCatalog_();
-  var values = favoriteBotFilterOptions_(catalog, field);
-  favoriteBotSaveOptions_(chatId, field, values);
-  var filter = favoriteBotFilter_(field);
-  var keyboard = [];
-  for (var i = 0; i < values.length; i += 2) {
-    var row = [{ text: values[i], callback_data: 'fav:value:' + i }];
-    if (values[i + 1]) row.push({ text: values[i + 1], callback_data: 'fav:value:' + (i + 1) });
-    keyboard.push(row);
-  }
-  keyboard.push([{ text: '◀ Все фильтры', callback_data: 'fav:filters' }]);
-  return {
-    ok: true,
-    handled: true,
-    reply: (filter ? filter.label : 'Фильтр') + ': ' +
-      (values.length ? 'выберите значение' : 'данные недоступны'),
-    keyboard: keyboard
-  };
-}
-
-function favoriteBotButtonTitle_(program) {
-  var title = String(program.title || 'программа').trim();
-  return title.length > 28 ? title.slice(0, 25) + '…' : title;
-}
-
-function favoriteBotFormatProgram_(program, number) {
-  var text = number + '. ' + String(program.title || 'Без названия');
-  if (program.deadline) text += '\nДедлайн: ' + String(program.deadline);
-  else if (program.waiting) text += '\nСрок: пока не объявлен';
-  if (program.mode) text += '\nФормат: ' + String(program.mode);
-  return text;
-}
-
-function favoriteBotRenderResults_(chatId, state) {
-  var catalog = favoriteCatalog_();
-  var ids = {};
-  favoriteIdsForSession_(chatId).forEach(function (id) { ids[id] = true; });
-  var items = catalog.filter(function (program) {
-    return (state.mode != 'favorites' || ids[String(program.id)]) && favoriteBotMatches_(program, state);
-  });
-  var total = items.length;
-  var pages = Math.max(1, Math.ceil(total / FAVORITE_BOT_PAGE_SIZE_));
-  state.page = Math.min(state.page, pages - 1);
-  favoriteBotSaveState_(chatId, state);
-  var start = state.page * FAVORITE_BOT_PAGE_SIZE_;
-  var pageItems = items.slice(start, start + FAVORITE_BOT_PAGE_SIZE_);
-  var title = state.mode == 'favorites' ? '⭐ Избранное' : '🔎 Результаты поиска';
-  var text = title + ': ' + total;
-  if (state.query) text += '\nЗапрос: ' + state.query;
-  Object.keys(state.filters || {}).forEach(function (key) {
-    if (state.filters[key]) {
-      var filter = favoriteBotFilter_(key);
-      text += '\n' + (filter ? filter.label : key) + ': ' + state.filters[key];
-    }
-  });
-  if (!pageItems.length) {
-    text += state.mode == 'favorites'
-      ? '\n\nПока пусто. Нажмите «🔎 Поиск», чтобы найти программу.'
-      : '\n\nНичего не найдено. Попробуйте другой запрос или фильтр.';
+  var text = '<b>⭐ Избранное</b> · ' + rows.length;
+  if (!rows.length) {
+    text += '\n\nПока здесь ничего нет.';
   } else {
-    text += '\n\n' + pageItems.map(function (program, index) {
-      return favoriteBotFormatProgram_(program, start + index + 1);
-    }).join('\n\n');
-  }
-
-  var keyboard = [];
-  pageItems.forEach(function (program, index) {
-    var id = String(program.id);
-    var number = start + index + 1;
-    keyboard.push([
-      {
-        text: number + ' · ' + favoriteBotButtonTitle_(program),
-        url: favoriteBotProgramUrl_(program)
-      },
-      {
-        text: state.mode == 'favorites' || ids[id] ? '🗑' : '➕',
-        callback_data: (state.mode == 'favorites' || ids[id] ? 'fav:del:' : 'fav:add:') + id
+    var visible = [];
+    var omitted = false;
+    rows.some(function (row) {
+      var candidate = visible.concat([row]).join('\n\n');
+      if (text.length + 2 + candidate.length > 3800) {
+        omitted = true;
+        return true;
       }
-    ]);
-  });
-  var nav = [];
-  if (state.page > 0) nav.push({ text: '◀', callback_data: 'fav:page:' + (state.page - 1) });
-  if (pages > 1) nav.push({ text: (state.page + 1) + '/' + pages, callback_data: 'fav:noop' });
-  if (state.page + 1 < pages) nav.push({ text: '▶', callback_data: 'fav:page:' + (state.page + 1) });
-  if (nav.length) keyboard.push(nav);
-  keyboard.push([
-    { text: '🔎 Поиск', callback_data: 'fav:search' },
-    { text: '⚙ Фильтры', callback_data: 'fav:filters' }
-  ]);
-  if (state.mode == 'favorites') {
-    keyboard.push([{ text: '← Меню', callback_data: 'fav:menu' }]);
-  } else {
-    keyboard.push([
-      { text: '⭐ Избранное', callback_data: 'fav:list:0' },
-      { text: '← Меню', callback_data: 'fav:menu' }
-    ]);
+      visible.push(row);
+      return false;
+    });
+    text += '\n\n' + visible.join('\n\n');
+    if (omitted) text += '\n\n<i>Список сокращён: откройте сайт для полного списка.</i>';
   }
-  return { ok: true, handled: true, reply: text, keyboard: keyboard };
-}
-
-function favoriteBotSearchPromptResult_() {
   return {
     ok: true,
     handled: true,
-    reply: '🔎 Поиск\n\nВведите команду:\n/search слово или несколько слов\n\nНапример: /search онлайн NLP',
-    keyboard: [[{ text: '← Меню', callback_data: 'fav:menu' }]]
+    reply: text,
+    parse_mode: 'HTML'
   };
-}
-
-function favoriteBotCommand_(command, argument, chatId) {
-  if (['menu', 'favorites', 'list', 'saved', 'search', 'find', 'filter', 'filters', 'add', 'remove', 'delete'].indexOf(command) == -1) {
-    return null;
-  }
-  var session = favoriteBotSession_(chatId);
-  if (!session) {
-    return {
-      ok: true,
-      handled: true,
-      reply: 'Сначала подключите Telegram на сайте. После этого здесь появится управление избранным.'
-    };
-  }
-  if (command == 'menu') return favoriteBotMenuResult_();
-  if (command == 'favorites' || command == 'list' || command == 'saved') {
-    var state = favoriteBotDefaultState_();
-    state.mode = 'favorites';
-    favoriteBotSaveState_(chatId, state);
-    return favoriteBotRenderResults_(chatId, state);
-  }
-  if (command == 'search' || command == 'find') {
-    if (!argument) return favoriteBotSearchPromptResult_();
-    var searchState = favoriteBotDefaultState_();
-    searchState.mode = 'search';
-    searchState.query = argument;
-    favoriteBotSaveState_(chatId, searchState);
-    return favoriteBotRenderResults_(chatId, searchState);
-  }
-  if (command == 'filter' || command == 'filters') {
-    return favoriteBotFilterMenuResult_(chatId, favoriteBotLoadState_(chatId));
-  }
-
-  var id = argument.replace(/^#/, '').trim();
-  if (!favoriteValidId_(id)) {
-    return { ok: true, handled: true, reply: 'Нужен ID программы из 16 символов.' };
-  }
-  var catalogIds = favoriteCatalogIds_();
-  if (command == 'add' && !catalogIds[id]) {
-    return { ok: true, handled: true, reply: 'Программа не найдена в каталоге.' };
-  }
-  favoriteUpdateIds_(session, [id], command == 'add' ? 'add' : 'remove');
-  var updatedState = favoriteBotLoadState_(chatId);
-  updatedState.mode = 'favorites';
-  updatedState.page = 0;
-  var rendered = favoriteBotRenderResults_(chatId, updatedState);
-  rendered.reply = (command == 'add' ? 'Добавлено в избранное.' : 'Удалено из избранного.') + '\n\n' + rendered.reply;
-  return rendered;
-}
-
-function favoriteBotAnswerCallback_(callbackId, text) {
-  try {
-    tg('answerCallbackQuery', { callback_query_id: callbackId, text: text || '' });
-  } catch (err) {
-    Logger.log('Ответ на кнопку избранного: ' + err.message);
-  }
-}
-
-function favoriteBotEditMessage_(callback, result) {
-  var payload = {
-    chat_id: callback.message.chat.id,
-    message_id: callback.message.message_id,
-    text: result.reply,
-    disable_web_page_preview: true
-  };
-  if (result.keyboard) payload.reply_markup = { inline_keyboard: result.keyboard };
-  try {
-    tg('editMessageText', payload);
-  } catch (err) {
-    if (String(err.message).indexOf('message is not modified') == -1) {
-      Logger.log('Обновление сообщения избранного: ' + err.message);
-      try {
-        tg('sendMessage', {
-          chat_id: callback.message.chat.id,
-          text: result.reply,
-          disable_web_page_preview: true,
-          reply_markup: result.keyboard ? { inline_keyboard: result.keyboard } : undefined
-        });
-      } catch (sendErr) {
-        Logger.log('Повторная отправка избранного: ' + sendErr.message);
-      }
-    }
-  }
-}
-
-function favoriteHandleFavoriteCallback_(callback) {
-  if (!callback || !callback.message || !callback.message.chat ||
-      callback.message.chat.type != 'private') return false;
-  var chatId = String(callback.message.chat.id);
-  var data = String(callback.data || '');
-  var session = favoriteBotSession_(chatId);
-  if (!session) {
-    favoriteBotAnswerCallback_(callback.id, 'Сессия истекла.');
-    return true;
-  }
-  favoriteBotAnswerCallback_(callback.id, '');
-
-  var state = favoriteBotLoadState_(chatId);
-  var result;
-  if (data == 'fav:menu') {
-    result = favoriteBotMenuResult_();
-  } else if (data == 'fav:search') {
-    result = favoriteBotSearchPromptResult_();
-  } else if (data == 'fav:filters') {
-    result = favoriteBotFilterMenuResult_(chatId, state);
-  } else if (data == 'fav:render' || data == 'fav:list:0') {
-    if (data == 'fav:list:0') {
-      state = favoriteBotDefaultState_();
-      state.mode = 'favorites';
-    }
-    result = favoriteBotRenderResults_(chatId, state);
-  } else if (data.indexOf('fav:list:') == 0) {
-    state = favoriteBotDefaultState_();
-    state.mode = 'favorites';
-    state.page = Number(data.slice('fav:list:'.length)) || 0;
-    result = favoriteBotRenderResults_(chatId, state);
-  } else if (data.indexOf('fav:page:') == 0) {
-    state.page = Math.max(0, Number(data.slice('fav:page:'.length)) || 0);
-    result = favoriteBotRenderResults_(chatId, state);
-  } else if (data.indexOf('fav:filter:') == 0) {
-    var field = data.slice('fav:filter:'.length);
-    if (!favoriteBotFilter_(field)) throw new Error('Неизвестный фильтр.');
-    result = favoriteBotFilterValuesResult_(chatId, state, field);
-  } else if (data.indexOf('fav:value:') == 0) {
-    var option = favoriteBotLoadOptions_(chatId);
-    var optionIndex = Number(data.slice('fav:value:'.length));
-    if (!option || !Array.isArray(option.values) || !option.values[optionIndex]) {
-      throw new Error('Фильтр устарел. Откройте его заново.');
-    }
-    state.filters[option.field] = option.values[optionIndex];
-    state.page = 0;
-    favoriteBotSaveState_(chatId, state);
-    result = favoriteBotRenderResults_(chatId, state);
-  } else if (data == 'fav:reset') {
-    state.filters = {};
-    state.page = 0;
-    favoriteBotSaveState_(chatId, state);
-    result = favoriteBotRenderResults_(chatId, state);
-  } else if (/^fav:(add|del):[0-9a-f]{16}$/.test(data)) {
-    var parts = data.split(':');
-    favoriteUpdateIds_(session, [parts[2]], parts[1] == 'add' ? 'add' : 'remove');
-    result = favoriteBotRenderResults_(chatId, state);
-  } else if (data == 'fav:noop') {
-    return true;
-  } else {
-    return false;
-  }
-  favoriteBotEditMessage_(callback, result);
-  return true;
 }
 
 function favoriteCatalog_() {

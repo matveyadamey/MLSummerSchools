@@ -303,7 +303,7 @@ async function startLogin() {
     const result = await apiRequest('favorite_auth_start');
     if (!result.bot_url) throw new Error('Ссылка на Telegram недоступна.');
     const botLink = result.bot_url + (result.bot_url.includes('?') ? '&' : '?') +
-      'start=' + encodeURIComponent('login_' + result.code);
+      'start=' + encodeURIComponent(result.code);
     state.innerHTML = `<p class="sync-wait"><span class="sync-spinner"></span> Открываем Telegram…</p>
       <a class="btn sync-telegram" href="${esc(botLink)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Открыть Telegram</a>`;
     button.innerHTML = `${icon('telegram')}Открыть Telegram`;

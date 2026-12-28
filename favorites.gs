@@ -414,8 +414,9 @@ function favoriteHandleLoginMessage_(message) {
 
   var command = match[1].toLowerCase();
   var argument = String(match[2] || '').trim();
-  if (command == 'start' && /^login_[0-9]{8}$/i.test(argument)) {
-    var linked = favoriteLinkLoginCode_(argument.slice('login_'.length), message.chat.id);
+  if (command == 'start' && (/^login_[0-9]{8}$/i.test(argument) || /^[0-9]{8}$/.test(argument))) {
+    var code = /^login_/i.test(argument) ? argument.slice('login_'.length) : argument;
+    var linked = favoriteLinkLoginCode_(code, message.chat.id);
     return {
       ok: true,
       handled: true,

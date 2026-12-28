@@ -675,6 +675,11 @@ function favoriteBotFilterValuesResult_(chatId, state, field) {
   };
 }
 
+function favoriteBotButtonTitle_(program) {
+  var title = String(program.title || 'программа').trim();
+  return title.length > 34 ? title.slice(0, 31) + '…' : title;
+}
+
 function favoriteBotFormatProgram_(program, number) {
   var text = number + '. ' + String(program.title || 'Без названия');
   if (program.deadline) text += '\nДедлайн: ' + String(program.deadline);
@@ -718,10 +723,12 @@ function favoriteBotRenderResults_(chatId, state) {
     var id = String(program.id);
     keyboard.push([
       {
-        text: state.mode == 'favorites' ? '🗑 Удалить' : (ids[id] ? '🗑 Удалить' : '➕ Добавить'),
+        text: state.mode == 'favorites' || ids[id]
+          ? '🗑 Удалить: ' + favoriteBotButtonTitle_(program)
+          : '➕ Добавить: ' + favoriteBotButtonTitle_(program),
         callback_data: (state.mode == 'favorites' || ids[id] ? 'fav:del:' : 'fav:add:') + id
       },
-      { text: '↗ Открыть', url: favoriteBotProgramUrl_(program) }
+      { text: '↗ Карточка', url: favoriteBotProgramUrl_(program) }
     ]);
   });
   var nav = [];

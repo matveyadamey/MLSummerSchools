@@ -386,7 +386,18 @@ function doPost(e) {
       (prop('MODERATION') != '1' && prop('FAVORITES_ENABLED') != '1')) return ok;
   var update = JSON.parse(e.postData.contents);
   if (update.message && prop('FAVORITES_ENABLED') == '1') {
-    favoriteHandleLoginMessage_(update.message);
+    var favoriteResult = favoriteHandleLoginMessage_(update.message);
+    if (favoriteResult.reply) {
+      try {
+        tg('sendMessage', {
+          chat_id: update.message.chat.id,
+          text: favoriteResult.reply,
+          disable_web_page_preview: true
+        });
+      } catch (err) {
+        Logger.log('Ответ бота избранного: ' + err.message);
+      }
+    }
     return ok;
   }
   if (prop('MODERATION') != '1') return ok;

@@ -233,12 +233,20 @@ function favoriteAuthStart_() {
 function favoriteAuthStatus_(loginId) {
   if (!loginId || typeof loginId != 'string') throw new Error('Не указан login_id.');
   var cache = CacheService.getScriptCache();
+  var key = 'favorite_login_' + loginId;
+  var payload = cache.get(key);
+  if (!payload) throw new Error('Код входа истёк.');
+  var pending = JSON.parse(payload);
+  if (pending.status == 'pending') {
+    return { ok: true, status: 'pending', expires_at: pending.expires_at };
+  }
+
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var payload = cache.get('favorite_login_' + loginId);
+    payload = cache.get(key);
     if (!payload) throw new Error('Код входа истёк.');
-    var pending = JSON.parse(payload);
+    pending = JSON.parse(payload);
     if (pending.status == 'pending') {
       return { ok: true, status: 'pending', expires_at: pending.expires_at };
     }
@@ -256,7 +264,7 @@ function favoriteAuthStatus_(loginId) {
       '', favoriteIso_(sessionExpires), favoriteIso_(now), favoriteIso_(now)
     ];
     sheet.appendRow(row);
-    cache.put('favorite_login_' + loginId, JSON.stringify({
+    cache.put(key, JSON.stringify({
       status: 'issued', expires_at: favoriteIso_(sessionExpires)
     }), 600);
     SpreadsheetApp.flush();
@@ -371,26 +379,57 @@ function favoriteApiPost_(action, body) {
 
 function favoriteHandleLoginMessage_(message) {
   var text = message && message.text ? String(message.text).trim() : '';
-  var match = /^\/login(?:@[A-Za-z0-9_]+)?\s+([0-9]{8})\s*$/i.exec(text);
-  if (!match || !message.chat || message.chat.type != 'private' ||
+  if (!message || !message.chat || message.chat.type != 'private' ||
       message.chat.id === undefined || message.chat.id === null) {
     return { ok: true, handled: false };
   }
+
+  var match = /^\/(start|help|login)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i.exec(text);
+  if (!match) return { ok: true, handled: false };
+
+  var command = match[1].toLowerCase();
+  if (command == 'start' || command == 'help') {
+    return {
+      ok: true,
+      handled: true,
+      reply: 'Привет! Я помогаю синхронизировать избранное ML Schools. ' +
+        'На сайте нажмите «Подключить Telegram», затем отправьте сюда команду ' +
+        '/login КОД.'
+    };
+  }
+
+  var code = String(match[2] || '').trim();
+  if (!/^[0-9]{8}$/.test(code)) {
+    return { ok: true, handled: true, reply: 'Отправьте команду в формате /login КОД из 8 цифр.' };
+  }
+
   var cache = CacheService.getScriptCache();
-  var codeHash = favoriteHash_(match[1]);
+  var codeHash = favoriteHash_(code);
   var loginId = cache.get('favorite_code_' + codeHash);
-  if (!loginId) return { ok: true, handled: true, linked: false };
+  if (!loginId) {
+    return { ok: true, handled: true, linked: false,
+      reply: 'Код не найден или уже истёк. Получите новый код на сайте.' };
+  }
   var key = 'favorite_login_' + loginId;
   var payload = cache.get(key);
-  if (!payload) return { ok: true, handled: true, linked: false };
+  if (!payload) {
+    return { ok: true, handled: true, linked: false,
+      reply: 'Код не найден или уже истёк. Получите новый код на сайте.' };
+  }
   var pending = JSON.parse(payload);
   if (pending.status != 'pending' || pending.code_hash != codeHash) {
-    return { ok: true, handled: true, linked: false };
+    return { ok: true, handled: true, linked: false,
+      reply: 'Этот код уже использован. Получите новый код на сайте.' };
   }
   pending.status = 'linked';
   pending.chat_id = String(message.chat.id);
   cache.put(key, JSON.stringify(pending), 600);
-  return { ok: true, handled: true, linked: true };
+  return {
+    ok: true,
+    handled: true,
+    linked: true,
+    reply: 'Готово! Вернитесь на сайт — избранное синхронизируется автоматически.'
+  };
 }
 
 function favoriteCatalog_() {

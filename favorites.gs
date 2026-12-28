@@ -630,18 +630,22 @@ function favoriteBotLoadOptions_(chatId) {
 }
 
 function favoriteBotFilterMenuResult_(chatId, state) {
+  var catalog = favoriteCatalog_();
+  var available = FAVORITE_BOT_FILTERS_.filter(function (filter) {
+    return favoriteBotFilterOptions_(catalog, filter.key).length > 0;
+  });
   var active = [];
   Object.keys(state.filters || {}).forEach(function (key) {
     var filter = favoriteBotFilter_(key);
     if (filter && state.filters[key]) active.push(filter.label + ': ' + state.filters[key]);
   });
-  var text = 'Выберите фильтр';
+  var text = available.length ? 'Выберите фильтр' : 'Для этого каталога фильтры пока недоступны.';
   if (active.length) text += '\n\nАктивно:\n' + active.join('\n');
   var keyboard = [];
-  for (var i = 0; i < FAVORITE_BOT_FILTERS_.length; i += 2) {
-    var row = [{ text: FAVORITE_BOT_FILTERS_[i].label, callback_data: 'fav:filter:' + FAVORITE_BOT_FILTERS_[i].key }];
-    if (FAVORITE_BOT_FILTERS_[i + 1]) {
-      row.push({ text: FAVORITE_BOT_FILTERS_[i + 1].label, callback_data: 'fav:filter:' + FAVORITE_BOT_FILTERS_[i + 1].key });
+  for (var i = 0; i < available.length; i += 2) {
+    var row = [{ text: available[i].label, callback_data: 'fav:filter:' + available[i].key }];
+    if (available[i + 1]) {
+      row.push({ text: available[i + 1].label, callback_data: 'fav:filter:' + available[i + 1].key });
     }
     keyboard.push(row);
   }
@@ -665,7 +669,8 @@ function favoriteBotFilterValuesResult_(chatId, state, field) {
   return {
     ok: true,
     handled: true,
-    reply: (filter ? filter.label : 'Фильтр') + ': выберите значение',
+    reply: (filter ? filter.label : 'Фильтр') + ': ' +
+      (values.length ? 'выберите значение' : 'данные недоступны'),
     keyboard: keyboard
   };
 }
@@ -681,9 +686,7 @@ function favoriteBotFormatProgram_(program, number) {
 function favoriteBotRenderResults_(chatId, state) {
   var catalog = favoriteCatalog_();
   var ids = {};
-  if (state.mode == 'favorites') {
-    favoriteIdsForSession_(chatId).forEach(function (id) { ids[id] = true; });
-  }
+  favoriteIdsForSession_(chatId).forEach(function (id) { ids[id] = true; });
   var items = catalog.filter(function (program) {
     return (state.mode != 'favorites' || ids[String(program.id)]) && favoriteBotMatches_(program, state);
   });

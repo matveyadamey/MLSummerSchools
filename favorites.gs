@@ -489,45 +489,64 @@ function favoriteBotHtml_(value) {
     .replace(/'/g, '&#39;');
 }
 
+function favoriteBotLink_(title, url) {
+  return '<a href="' + favoriteBotHtml_(url) + '">' + favoriteBotHtml_(title) + '</a>';
+}
+
+function favoriteBotDeadline_(entry, now) {
+  var date = entry.date;
+  if (!date) return 'Срок не указан';
+  var day = date.getUTCDate() + ' ' + MONTHS[date.getUTCMonth()];
+  if (date.getUTCFullYear() != now.getUTCFullYear()) day += ' ' + date.getUTCFullYear();
+  var left = entry.left;
+  if (left < 0) return 'Срок прошёл · ' + day;
+  if (left == 0) return 'Сегодня · ' + day;
+  if (left == 1) return 'Завтра · ' + day;
+  if (left <= 7) return 'Через ' + left + ' ' + daysWord(left) + ' · ' + day;
+  return day;
+}
+
+function favoriteBotList_(entries, now, alerts) {
+  var text = alerts ? '<b>Дедлайны избранных школ</b>' : '<b>Избранное</b> · ' + entries.length;
+  if (!entries.length) return text + '\n\nПока здесь ничего нет.';
+  entries.sort(function (a, b) {
+    if ((a.left < 0) != (b.left < 0)) return a.left < 0 ? 1 : -1;
+    return a.left - b.left;
+  });
+  var previous;
+  for (var i = 0; i < entries.length; i++) {
+    var entry = entries[i];
+    var program = entry.program;
+    var url = alerts ? String(program.url || '').trim() : '';
+    if (!/^https?:\/\/[^\s]+$/i.test(url)) url = favoriteBotProgramUrl_(program);
+    var section = entry.left == previous ? '' : '\n\n<b>' + favoriteBotDeadline_(entry, now) + '</b>';
+    var line = '\n• ' + favoriteBotLink_(program.title || 'Без названия', url);
+    if (!alerts && text.length + section.length + line.length > 3800) {
+      return text + '\n\n<i>Список сокращён: откройте сайт для полного списка.</i>';
+    }
+    text += section + line;
+    previous = entry.left;
+  }
+  return text;
+}
+
 function favoriteBotFavoritesResult_(chatId) {
   var ids = favoriteIdsForSession_(chatId);
   var catalog = favoriteCatalog_();
   var byId = {};
   catalog.forEach(function (program) { byId[String(program.id)] = program; });
-  var rows = [];
+  var now = favoriteNow_();
+  var entries = [];
   ids.forEach(function (id) {
     var program = byId[id];
     if (!program) return;
-    var deadline = program.deadline ? String(program.deadline) : 'срок не указан';
-    rows.push(
-      '<a href="' + favoriteBotHtml_(favoriteBotProgramUrl_(program)) + '">' +
-      favoriteBotHtml_(program.title || 'Без названия') + '</a>' +
-      '\nДедлайн: ' + favoriteBotHtml_(deadline)
-    );
+    var date = favoriteDateOnly_(program.deadline);
+    entries.push({ program: program, date: date, left: date ? favoriteDaysLeft_(date, now) : Infinity });
   });
-
-  var text = '<b>⭐ Избранное</b> · ' + rows.length;
-  if (!rows.length) {
-    text += '\n\nПока здесь ничего нет.';
-  } else {
-    var visible = [];
-    var omitted = false;
-    rows.some(function (row) {
-      var candidate = visible.concat([row]).join('\n\n');
-      if (text.length + 2 + candidate.length > 3800) {
-        omitted = true;
-        return true;
-      }
-      visible.push(row);
-      return false;
-    });
-    text += '\n\n' + visible.join('\n\n');
-    if (omitted) text += '\n\n<i>Список сокращён: откройте сайт для полного списка.</i>';
-  }
   return {
     ok: true,
     handled: true,
-    reply: text,
+    reply: favoriteBotList_(entries, now, false),
     parse_mode: 'HTML'
   };
 }
@@ -587,7 +606,7 @@ function sendFavoriteAlerts() {
       var column = favoriteAlertColumn_(threshold);
       if (left < 0 || left > threshold || row[column - 1]) return;
       if (!pending[session.chat_id]) pending[session.chat_id] = [];
-      pending[session.chat_id].push({ row: index + 2, column: column, threshold: threshold, program: program, left: left });
+      pending[session.chat_id].push({ row: index + 2, column: column, program: program, date: deadline, left: left });
     });
   });
   var chatIds = Object.keys(pending);
@@ -598,19 +617,16 @@ function sendFavoriteAlerts() {
     var sent = 0;
     chatIds.forEach(function (chatId) {
       var notices = pending[chatId];
-      var text = 'Напоминания о дедлайнах ML Schools:';
       var displayed = {};
-      notices.forEach(function (notice) {
-        var program = notice.program;
-        var displayKey = String(program.id || program.title || notice.row);
-        if (displayed[displayKey]) return;
-        displayed[displayKey] = true;
-        var left = notice.left == 0 ? 'сегодня' : 'через ' + notice.left + ' дн.';
-        text += '\n\n' + String(program.title || program.id) + ' — ' + left + ' (' + String(program.deadline) + ')';
-        if (program.url) text += '\n' + String(program.url);
+      var entries = notices.filter(function (notice) {
+        var id = notice.program.id;
+        if (displayed[id]) return false;
+        displayed[id] = true;
+        return true;
       });
+      var text = favoriteBotList_(entries, now, true);
       if (typeof tg != 'function') throw new Error('Не найден Telegram helper tg().');
-      tg('sendMessage', { chat_id: chatId, text: text, disable_web_page_preview: true });
+      tg('sendMessage', { chat_id: chatId, text: text, parse_mode: 'HTML', disable_web_page_preview: true });
       notices.forEach(function (notice) {
         favoritesSheet.getRange(notice.row, notice.column).setValue(favoriteIso_(now));
       });

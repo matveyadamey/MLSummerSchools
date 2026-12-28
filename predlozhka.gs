@@ -612,6 +612,14 @@ function planButton_(label, row, choice) {
   return { text: label, callback_data: 'plan:' + row + ':' + choice };
 }
 
+function planLoad_(count) {
+  if (!count) return 'свободно';
+  var last = count % 10;
+  if (count % 100 >= 11 && count % 100 <= 14) return count + ' постов';
+  if (last == 1) return count + ' пост';
+  return count + (last >= 2 && last <= 4 ? ' поста' : ' постов');
+}
+
 function planMenu_(q, row, draft, choice) {
   var id = q.message.message_id;
   var plans = JSON.parse(prop('PLANS') || '{}');
@@ -645,16 +653,36 @@ function planMenu_(q, row, draft, choice) {
   var startDate = parts[1] || today;
   if (startDate < today) startDate = today;
   var start = Date.parse(startDate + 'T00:00:00+03:00');
-  for (var i = 0; i <= 7; i++) {
-    var day = Utilities.formatDate(new Date(start + i * 86400000), 'Europe/Moscow', 'yyyy-MM-dd');
+  var dayMs = 86400000;
+  var counts = [0, 0, 0, 0, 0, 0, 0];
+  var current;
+  // Отсчёт от полуночи МСК на первой дате этой страницы.
+  Object.keys(plans).forEach(function (key) {
+    var index = Math.floor((plans[key].at - start) / dayMs);
+    if (index < 0 || index >= counts.length) return;
+    counts[index]++;
+    if (key == id) current = index;
+  });
+  var weekdays = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+  var navigation = [];
+  if (startDate > today) {
+    var previous = Utilities.formatDate(new Date(start - counts.length * dayMs), 'Europe/Moscow', 'yyyy-MM-dd');
+    navigation.push(planButton_('Предыдущая неделя', row, 'days:' + previous));
+  }
+  for (var i = 0; i <= counts.length; i++) {
+    var day = Utilities.formatDate(new Date(start + i * dayMs), 'Europe/Moscow', 'yyyy-MM-dd');
     if (day > end) break;
-    if (i == 7) {
-      keys.push([planButton_('Следующая неделя', row, 'days:' + day)]);
+    if (i == counts.length) {
+      navigation.push(planButton_('Следующая неделя', row, 'days:' + day));
       break;
     }
-    if (Date.parse(day + 'T11:00:00+03:00') <= Date.now()) continue;
-    keys.push([planButton_(day + ' 11:00 МСК', row, 'save:' + day)]);
+    var slot = new Date(day + 'T11:00:00+03:00');
+    if (slot.getTime() <= Date.now()) continue;
+    var label = weekdays[slot.getUTCDay()] + ' ' + day.slice(8) + '.' + day.slice(5, 7) + '.' + day.slice(2, 4);
+    label += ' · ' + planLoad_(counts[i]) + (i == current ? ' · выбрано' : ' · 11:00 МСК');
+    keys.push([planButton_(label, row, 'save:' + day)]);
   }
+  if (navigation.length) keys.push(navigation);
   if (!keys.length) return { error: 'Нет даты до дедлайна, когда 11:00 МСК ещё впереди.' };
   keys.push([planButton_('Назад к карточке', row, 'back')]);
   setButtons_(id, { inline_keyboard: keys });

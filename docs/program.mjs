@@ -47,14 +47,17 @@ function metadata(p) {
     (p.unconfirmed ? '<span class="access-note">Допуск из РФ не подтверждён</span>' : '');
 }
 
-export function row(p, now, saved) {
+export function row(p, now, saved, showDates) {
   const n = daysLeft(p.deadline, now);
   const label = p.waiting ? 'Ждём набор' : p.intake || relative(n);
   const cost = p.funding?.includes('Полное финансирование') ? 'Полное финансирование' : p.cost;
   return `<article class="program ${p.deadline ? urgency(n) : ''}">
     <a href="#program/${p.id}" class="open-card">
       ${dateBlock(p.deadline)}
-      <div class="summary"><h3>${esc(p.title)}</h3><div class="meta">${metadata(p) || 'Анонс нового сезона не подтверждён'}</div></div>
+      <div class="summary"><h3>${esc(p.title)}</h3>
+        ${showDates ? `<div class="meta"><span>${icon('calendar')}Проведение: ${esc(p.description?.dates || p.dates_place)}</span></div>` : ''}
+        <div class="meta">${metadata(p) || 'Анонс нового сезона не подтверждён'}</div>
+      </div>
       <div class="price">${cost ? `${icon('funds')}<span>${esc(cost)}</span>` : ''}</div>
       <span class="urgency">${esc(label)}</span>
       ${icon('right')}

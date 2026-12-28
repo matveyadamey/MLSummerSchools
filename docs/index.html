@@ -9,9 +9,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;family=Inter:wght@400;500;600;700;800&amp;family=Source+Serif+4:wght@600;700&amp;display=swap">
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="stylesheet" href="styles.css?v=13">
   <link rel="icon" href="logo.png" type="image/png">
-  <script type="module" src="app.mjs?v=11"></script>
+  <script type="module" src="app.mjs?v=12"></script>
 </head>
 <body>
   <header><div class="wrap top">
@@ -56,7 +56,16 @@
           <button data-kind="" aria-pressed="true">Все</button><button data-kind="Школа">Школы</button><button data-kind="Стажировка">Стажировки</button>
         </div>
       </div>
-      <div id="filters"></div>
+      <div id="filters">
+        <button class="btn filter" id="filter-dates" popovertarget="dates"><i data-icon="calendar"></i>Даты проведения<i data-icon="down"></i></button>
+        <div id="dates" popover class="popover" aria-label="Даты проведения">
+          <p>Программа или одна из её смен должна целиком попасть в период, включая обе даты. Без известных дат не показываем.</p>
+          <label>С <input type="date" id="date-from" aria-label="Начало периода" max="9999-12-31"></label>
+          <label>По <input type="date" id="date-to" aria-label="Конец периода" max="9999-12-31"></label>
+          <p id="date-error" role="alert" hidden>Конец периода раньше начала.</p>
+          <button id="clear-dates">Сбросить даты</button>
+        </div>
+      </div>
       <div id="selected"></div>
       <p id="education-note" class="note" hidden>Уровень и курс определяем по описанию организатора. Без ограничений по курсу показываем все курсы бакалавриата. Выпускной или предпоследний без номера ищите в «Бакалавриат · все курсы». Сверьте требования к семестрам и дате выпуска в карточке.</p>
     </section>

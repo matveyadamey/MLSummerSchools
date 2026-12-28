@@ -1,5 +1,6 @@
 import { icon, setupAppearance } from './appearance.mjs?v=2';
-import { actions, esc, row, story } from './program.mjs';
+import { actions, esc, row, story } from './program.mjs?v=2';
+import { fitsDates, programPeriods } from './periods.mjs';
 import { calendarHTML, fullDate, monthAt, today } from './calendar.mjs';
 import { API_BASE } from './runtime-config.mjs?v=4';
 
@@ -27,6 +28,7 @@ const localApi = ['localhost', '127.0.0.1'].includes(location.hostname) && apiPa
 let apiBase = apiPattern.test(API_BASE) ? API_BASE : localApi;
 let session = localStorage.getItem(sessionKey) || '';
 let programs, current, view, kind = '', query = '', descending = false;
+let dateFrom = '', dateTo = '';
 let loginTimer;
 let now = today(), month = monthAt(now), selectedDay = '';
 
@@ -52,11 +54,14 @@ function bindFilters() {
       updateFilters();
     });
   }
+  $('#dates').oninput = updateFilters;
+  $('#clear-dates').onclick = clearDates;
   $('#selected').onclick = e => {
     const chip = e.target.closest('button');
     if (!chip) return;
     const { field, value } = chip.dataset;
     if (!field) return clearFilters();
+    if (field === 'dates') return clearDates();
     selected.get(field).delete(value);
     document.getElementById(field).querySelector(`input[value="${CSS.escape(value)}"]`).checked = false;
     updateFilters();
@@ -68,7 +73,7 @@ function bindFilters() {
   };
   $('#search').oninput = e => { query = normalize(e.target.value.trim()); updateFilters(); };
   document.addEventListener('keydown', e => {
-    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !current && e.target !== $('#search')) {
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !current && !e.target.matches('input')) {
       e.preventDefault();
       $('#search').focus();
     }
@@ -79,15 +84,29 @@ function bindFilters() {
   };
 }
 
+function clearDates() {
+  $('#date-from').value = $('#date-to').value = '';
+  updateFilters();
+}
+
 function clearFilters() {
   for (const values of selected.values()) values.clear();
-  document.querySelectorAll('#filters input').forEach(input => { input.checked = false; });
+  document.querySelectorAll('#filters input[type=checkbox]').forEach(input => { input.checked = false; });
   kind = query = $('#search').value = '';
-  updateFilters();
+  clearDates();
 }
 
 function updateFilters() {
   const chips = [];
+  dateFrom = $('#date-from').value;
+  dateTo = $('#date-to').value;
+  $('#filter-dates').classList.toggle('active', !!(dateFrom || dateTo));
+  $('#date-error').hidden = !dateFrom || !dateTo || dateFrom <= dateTo;
+  if (dateFrom || dateTo) {
+    const from = dateFrom ? `с ${fullDate(dateFrom)}` : '';
+    const to = dateTo ? `по ${fullDate(dateTo)}` : '';
+    chips.push(`<button data-field="dates">Проведение: ${from} ${to} ${icon('x')}</button>`);
+  }
   for (const [field, values] of selected) {
     $('#filter-' + field).classList.toggle('active', !!values.size);
     for (const value of values) {
@@ -105,6 +124,10 @@ function updateFilters() {
 function matches(p) {
   if (query && !p.search.includes(query)) return false;
   if (kind && p.kind !== kind && p.kind !== 'Школа и стажировка') return false;
+  if (dateFrom || dateTo) {
+    p.periods ??= programPeriods(p.description?.dates || p.dates_place || '');
+    if (!fitsDates(p.periods, dateFrom, dateTo, kind)) return false;
+  }
   for (const [field, values] of selected) {
     if (!values.size) continue;
     if (field === 'mode' ? !values.has(p.mode) : !p[field]?.some(value => values.has(value))) return false;
@@ -144,7 +167,8 @@ function render() {
     if (descending) items.reverse();
   }
   $('#count').textContent = items.length;
-  $('#programs').innerHTML = items.map(p => row(p, now, saved.has(p.id))).join('');
+  const showDates = !!(dateFrom || dateTo);
+  $('#programs').innerHTML = items.map(p => row(p, now, saved.has(p.id), showDates)).join('');
   $('#empty').hidden = !!items.length;
   if (!items.length) {
     const filtered = !!$('#selected').childElementCount;

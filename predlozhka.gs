@@ -386,17 +386,37 @@ function doPost(e) {
       (prop('MODERATION') != '1' && prop('FAVORITES_ENABLED') != '1')) return ok;
   var update = JSON.parse(e.postData.contents);
   if (update.message && prop('FAVORITES_ENABLED') == '1') {
-    var favoriteResult = favoriteHandleLoginMessage_(update.message);
-    if (favoriteResult.reply) {
+    var favoriteResult;
+    try {
+      favoriteResult = favoriteHandleLoginMessage_(update.message);
+    } catch (err) {
+      Logger.log('Обработка сообщения бота избранного: ' + err.message);
+      favoriteResult = { reply: 'Не удалось обработать запрос. Попробуйте ещё раз.' };
+    }
+    if (favoriteResult && favoriteResult.reply) {
       try {
-        tg('sendMessage', {
+        var favoritePayload = {
           chat_id: update.message.chat.id,
           text: favoriteResult.reply,
           disable_web_page_preview: true
-        });
+        };
+        if (favoriteResult.keyboard) {
+          favoritePayload.reply_markup = { inline_keyboard: favoriteResult.keyboard };
+        }
+        tg('sendMessage', favoritePayload);
       } catch (err) {
         Logger.log('Ответ бота избранного: ' + err.message);
       }
+    }
+    return ok;
+  }
+  if (update.callback_query && prop('FAVORITES_ENABLED') == '1' &&
+      String(update.callback_query.data || '').indexOf('fav:') == 0) {
+    try {
+      favoriteHandleFavoriteCallback_(update.callback_query);
+    } catch (err) {
+      Logger.log('Обработка кнопки избранного: ' + err.message);
+      favoriteBotAnswerCallback_(update.callback_query.id, 'Не удалось обработать запрос.');
     }
     return ok;
   }

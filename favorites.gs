@@ -377,6 +377,31 @@ function favoriteApiPost_(action, body) {
   return { ok: false, error: 'Неизвестный action.' };
 }
 
+function favoriteLinkLoginCode_(code, chatId) {
+  var cache = CacheService.getScriptCache();
+  var codeHash = favoriteHash_(code);
+  var loginId = cache.get('favorite_code_' + codeHash);
+  if (!loginId) {
+    return { linked: false, reply: 'Код не найден или уже истёк. Получите новый код на сайте.' };
+  }
+  var key = 'favorite_login_' + loginId;
+  var payload = cache.get(key);
+  if (!payload) {
+    return { linked: false, reply: 'Код не найден или уже истёк. Получите новый код на сайте.' };
+  }
+  var pending = JSON.parse(payload);
+  if (pending.status != 'pending' || pending.code_hash != codeHash) {
+    return { linked: false, reply: 'Этот код уже использован. Получите новый код на сайте.' };
+  }
+  pending.status = 'linked';
+  pending.chat_id = String(chatId);
+  cache.put(key, JSON.stringify(pending), 600);
+  return {
+    linked: true,
+    reply: 'Готово! Вернитесь на сайт — избранное синхронизируется автоматически.'
+  };
+}
+
 function favoriteHandleLoginMessage_(message) {
   var text = message && message.text ? String(message.text).trim() : '';
   if (!message || !message.chat || message.chat.type != 'private' ||
@@ -388,47 +413,36 @@ function favoriteHandleLoginMessage_(message) {
   if (!match) return { ok: true, handled: false };
 
   var command = match[1].toLowerCase();
+  var argument = String(match[2] || '').trim();
+  if (command == 'start' && /^login_[0-9]{8}$/i.test(argument)) {
+    var linked = favoriteLinkLoginCode_(argument.slice('login_'.length), message.chat.id);
+    return {
+      ok: true,
+      handled: true,
+      linked: linked.linked,
+      reply: linked.reply
+    };
+  }
+
   if (command == 'start' || command == 'help') {
     return {
       ok: true,
       handled: true,
       reply: 'Привет! Я помогаю синхронизировать избранное ML Schools. ' +
-        'На сайте нажмите «Подключить Telegram», затем отправьте сюда команду ' +
-        '/login КОД.'
+        'Вернитесь на сайт и нажмите «Подключить Telegram» — я сам получу код.'
     };
   }
 
-  var code = String(match[2] || '').trim();
-  if (!/^[0-9]{8}$/.test(code)) {
-    return { ok: true, handled: true, reply: 'Отправьте команду в формате /login КОД из 8 цифр.' };
+  if (!/^[0-9]{8}$/.test(argument)) {
+    return { ok: true, handled: true, reply: 'Используйте кнопку «Подключить Telegram» на сайте.' };
   }
 
-  var cache = CacheService.getScriptCache();
-  var codeHash = favoriteHash_(code);
-  var loginId = cache.get('favorite_code_' + codeHash);
-  if (!loginId) {
-    return { ok: true, handled: true, linked: false,
-      reply: 'Код не найден или уже истёк. Получите новый код на сайте.' };
-  }
-  var key = 'favorite_login_' + loginId;
-  var payload = cache.get(key);
-  if (!payload) {
-    return { ok: true, handled: true, linked: false,
-      reply: 'Код не найден или уже истёк. Получите новый код на сайте.' };
-  }
-  var pending = JSON.parse(payload);
-  if (pending.status != 'pending' || pending.code_hash != codeHash) {
-    return { ok: true, handled: true, linked: false,
-      reply: 'Этот код уже использован. Получите новый код на сайте.' };
-  }
-  pending.status = 'linked';
-  pending.chat_id = String(message.chat.id);
-  cache.put(key, JSON.stringify(pending), 600);
+  var linked = favoriteLinkLoginCode_(argument, message.chat.id);
   return {
     ok: true,
     handled: true,
-    linked: true,
-    reply: 'Готово! Вернитесь на сайт — избранное синхронизируется автоматически.'
+    linked: linked.linked,
+    reply: linked.reply
   };
 }
 

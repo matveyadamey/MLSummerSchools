@@ -284,8 +284,8 @@ function accountView(message = '') {
 
     </div>
     <ol class="sync-steps">
-      <li><b>Получите код</b><span>Одноразовый код действует 10 минут.</span></li>
-      <li><b>Отправьте его боту</b><span>В Telegram напишите <code>/login КОД</code>.</span></li>
+      <li><b>Нажмите кнопку</b><span>Откроется Telegram с готовым подтверждением.</span></li>
+      <li><b>Нажмите Start</b><span>Бот подтвердит подключение автоматически.</span></li>
       <li><b>Готово</b><span>Локальные и серверные закладки объединятся.</span></li>
     </ol>
     <div id="login-state" class="sync-state" aria-live="polite">${esc(message || 'Нажмите кнопку, чтобы начать.')}</div>
@@ -301,22 +301,20 @@ async function startLogin() {
   state.innerHTML = '<span class="sync-spinner"></span> Создаём одноразовый код…';
   try {
     const result = await apiRequest('favorite_auth_start');
-    const bot = result.bot_url ? `<a class="btn sync-telegram" href="${esc(result.bot_url)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Открыть Telegram</a>` : '';
-    state.innerHTML = `<div class="sync-code-card"><span>Ваш одноразовый код</span><strong>${esc(result.code)}</strong><button class="sync-copy" id="copy-login-code">Скопировать код</button></div>
-      <div class="sync-next"><b>Отправьте боту:</b><code>/login ${esc(result.code)}</code>${bot}</div>
-      <p class="sync-wait"><span class="sync-spinner"></span> Ждём подтверждение в Telegram · код действует 10 минут</p>`;
-    $('#copy-login-code').onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(result.code);
-        $('#copy-login-code').textContent = 'Код скопирован';
-      } catch { window.prompt('Скопируйте код', result.code); }
-    };
+    if (!result.bot_url) throw new Error('Ссылка на Telegram недоступна.');
+    const botLink = result.bot_url + (result.bot_url.includes('?') ? '&' : '?') +
+      'start=' + encodeURIComponent('login_' + result.code);
+    state.innerHTML = `<p class="sync-wait"><span class="sync-spinner"></span> Открываем Telegram…</p>
+      <a class="btn sync-telegram" href="${esc(botLink)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Открыть Telegram</a>`;
+    button.innerHTML = `${icon('telegram')}Открыть Telegram`;
+    button.disabled = false;
+    button.onclick = () => { window.location.assign(botLink); };
     const check = async () => {
       try {
         const status = await apiRequest('favorite_auth_status&login_id=' + encodeURIComponent(result.login_id));
         if (status.status === 'linked' && status.session) {
           session = status.session; localStorage.setItem(sessionKey, session);
-          await syncFavorites(); accountView('Избранное объединено.');
+          await syncFavorites(); accountView();
         } else loginTimer = setTimeout(check, 2000);
       } catch (error) {
         state.innerHTML = `<p class="sync-error" role="status">${esc(error.message)}</p>`;
@@ -324,6 +322,7 @@ async function startLogin() {
       }
     };
     check();
+    window.location.assign(botLink);
   } catch (error) {
     state.innerHTML = `<p class="sync-error" role="status">${esc(error.message)}</p>`;
     button.disabled = false;

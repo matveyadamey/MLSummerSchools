@@ -273,7 +273,7 @@ function favoriteAuthStatus_(loginId) {
       status: 'issued', expires_at: favoriteIso_(sessionExpires)
     }), 600);
     SpreadsheetApp.flush();
-    return { ok: true, status: 'linked', session: token, expires_at: favoriteIso_(sessionExpires) };
+    return { ok: true, status: 'linked', session: token, expires_at: favoriteIso_(sessionExpires), renewal: true };
   } finally {
     lock.releaseLock();
   }
@@ -446,8 +446,8 @@ function favoriteApiPost_(action, body) {
   }
   var session = favoriteSession_(token);
   if (action == 'favorite_session_status') {
-    return session ? { ok: true, status: 'active', expires_at: session.expires_at }
-      : { ok: true, status: 'expired' };
+    return session ? { ok: true, status: 'active', expires_at: session.expires_at, renewal: true }
+      : { ok: true, status: 'expired', renewal: false };
   }
   if (!session) return favoriteInvalidSession_();
   if (action == 'favorite_sync') return favoriteUpdateIds_(session, body.ids, 'sync');

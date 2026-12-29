@@ -31,6 +31,7 @@ let programs, current, view, kind = '', query = '', descending = false;
 let dateFrom = '', dateTo = '';
 let loginTimer, sessionCheck;
 let sessionExpiresAt = '', sessionMessage = '';
+let sessionRenewalAvailable = false;
 let now = today(), month = monthAt(now), selectedDay = '';
 
 function bindFilters() {
@@ -207,6 +208,7 @@ function setSession(token, expiresAt, message) {
   session = token;
   sessionExpiresAt = expiresAt;
   sessionMessage = message;
+  sessionRenewalAvailable = false;
   if (token) localStorage.setItem(sessionKey, token);
   else localStorage.removeItem(sessionKey);
 }
@@ -234,7 +236,10 @@ async function inspectSession() {
   sessionCheck = sessionRequest('favorite_session_status').then(result => {
     if (session !== token) return;
     if (result.status === 'expired') expireSession(token);
-    else sessionExpiresAt = result.expires_at;
+    else {
+      sessionExpiresAt = result.expires_at;
+      sessionRenewalAvailable = result.renewal === true;
+    }
   }).catch(() => {
     if (session === token) return 'Не удалось проверить срок синхронизации. Попробуйте позже.';
   }).finally(() => { sessionCheck = null; });
@@ -280,6 +285,7 @@ async function confirmRenewal(event) {
     const result = await sessionRequest('favorite_renew_confirm', {code: input.value});
     if (token !== session || token !== localStorage.getItem(sessionKey)) return;
     setSession(result.session, result.expires_at, '');
+    sessionRenewalAvailable = true;
     accountView('Синхронизация продлена на 30 дней.');
   } catch (error) {
     if (!form.isConnected) return;
@@ -390,10 +396,10 @@ function accountView(message = sessionMessage) {
       <div class="sync-stat"><strong>${saved.size}</strong><span>${saved.size === 1 ? 'программа' : saved.size >= 2 && saved.size <= 4 ? 'программы' : 'программ'} синхронизируется</span></div>
       <div class="sync-cloud-status"><span class="sync-live-dot"></span><b>Все изменения сохраняются автоматически</b></div>
       ${warning ? `<p class="sync-warning" role="status">${esc(warning)}</p>` : ''}
-      <button class="btn primary sync-renew" id="session-renew">Продлить на 30 дней через Telegram</button>
+      ${sessionRenewalAvailable ? '<button class="btn primary sync-renew" id="session-renew">Продлить на 30 дней через Telegram</button>' : ''}
       <button class="btn sync-logout" id="logout">Выйти из синхронизации</button>${message ? `<p class="sync-message" role="status">${esc(message)}</p>` : ''}
     </div>`;
-    $('#session-renew').onclick = renewSession;
+    if (sessionRenewalAvailable) $('#session-renew').onclick = renewSession;
     $('#logout').onclick = async () => {
       const token = session;
       try { await sessionRequest('favorite_logout'); } catch {}
@@ -444,6 +450,7 @@ async function startLogin() {
         const status = await apiRequest('favorite_auth_status&login_id=' + encodeURIComponent(result.login_id));
         if (status.status === 'linked' && status.session) {
           setSession(status.session, status.expires_at, '');
+          sessionRenewalAvailable = status.renewal === true;
           await syncFavorites(); accountView();
         } else loginTimer = setTimeout(check, 2000);
       } catch (error) {
@@ -499,6 +506,7 @@ function bindNavigation() {
     if (event.key !== sessionKey) return;
     session = localStorage.getItem(sessionKey) || '';
     sessionExpiresAt = sessionMessage = '';
+    sessionRenewalAvailable = false;
     if ($('#account-dialog').open) accountView();
     inspectSession();
   });

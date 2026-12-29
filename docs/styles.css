@@ -194,7 +194,11 @@ dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: #0d162d60; backdrop-filter: blur(3px); }
 #account-dialog { width: min(520px, 100%); }
 #account-dialog .dialog-bar { padding: 18px 24px; }
-#account-content { flex: 1; overflow: hidden; padding: 34px 30px 42px; }
+#account-content { flex: 1; overflow: auto; padding: 34px 30px 42px; }
+#renew-form { display: grid; gap: 12px; }
+#renew-form label { margin-top: 8px; font-weight: 600; }
+#renew-code { width: 100%; padding: 12px; background: var(--bg); border: var(--border); border-radius: var(--round); font: 600 20px var(--mono); letter-spacing: .15em; }
+#renew-form :disabled { opacity: .65; cursor: wait; }
 #account-content h3 { font-size: 25px; letter-spacing: -.035em; margin: 8px 0 10px; }
 #account-content p { color: var(--soft); line-height: 1.65; }
 .sync-intro, .sync-empty, .sync-connected { max-width: 430px; margin: 0 auto; }
@@ -254,8 +258,10 @@ dialog::backdrop { background: #0d162d60; backdrop-filter: blur(3px); }
 .sync-stat strong { font: 700 25px var(--mono); color: var(--accent); }
 .sync-stat span { color: var(--muted); font-size: 13px; }
 .sync-cloud-status { display: flex; align-items: center; justify-content: center; gap: 9px; margin-bottom: 18px; color: var(--green); font-size: 12px; }
+.sync-warning { margin: 0 0 15px; padding: 11px 13px; color: var(--orange) !important; background: color-mix(in srgb, var(--orange) 9%, var(--surface)); border-radius: 8px; font-size: 13px; }
+.sync-renew { display: block; width: 100%; margin-bottom: 10px; }
 .sync-logout { display: block; width: 100%; color: var(--red); }
-.sync-message { margin-top: 15px; color: var(--green) !important; font-size: 13px; }
+.sync-message { margin-top: 15px; font-size: 13px; }
 .dialog-bar, #detail-actions { gap: 10px; padding: 14px 24px; }
 .dialog-bar { border-bottom: var(--border); }
 .dialog-bar .icon.x { width: 21px; height: 21px; }

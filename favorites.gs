@@ -65,6 +65,10 @@ function favoriteToken_() {
   return Utilities.getUuid() + '-' + Utilities.getUuid();
 }
 
+function favoriteCode_() {
+  return String(10000000 + (parseInt(favoriteHash_(Utilities.getUuid()).slice(0, 8), 16) % 90000000));
+}
+
 function favoriteValidId_(value) {
   return typeof value == 'string' && FAVORITE_ID_RE_.test(value);
 }
@@ -119,12 +123,12 @@ function favoriteRows_(sheet, width) {
   return sheet.getRange(2, 1, last - 1, width).getValues();
 }
 
-function favoriteSession_(token) {
+function favoriteSession_(token, now) {
   if (!token || typeof token != 'string') return null;
   var hash = favoriteHash_(token);
   var sheet = favoriteSheet_('Sessions');
   var rows = favoriteRows_(sheet, FAVORITE_SESSION_HEADERS_.length);
-  var now = favoriteNow_();
+  now = now || favoriteNow_();
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i];
     if (String(row[3]) != hash) continue;
@@ -134,11 +138,12 @@ function favoriteSession_(token) {
       return null;
     }
     return {
+      sheet: sheet,
       row: i + 2,
       hash: hash,
       chat_id: String(row[4] || ''),
-      expires_at: String(row[7]),
-      login_id: String(row[1] || '')
+      expires_at: favoriteIso_(expires),
+      created_at: row[8]
     };
   }
   return null;
@@ -215,7 +220,7 @@ function favoriteAuthStart_() {
   var cache = CacheService.getScriptCache();
   var now = favoriteNow_();
   var loginId = Utilities.getUuid();
-  var code = String(10000000 + (parseInt(favoriteHash_(Utilities.getUuid()).slice(0, 8), 16) % 90000000));
+  var code = favoriteCode_();
   var codeHash = favoriteHash_(code);
   var expires = new Date(now.getTime() + FAVORITE_LOGIN_TTL_MS_);
   var payload = JSON.stringify({ status: 'pending', code_hash: codeHash, expires_at: favoriteIso_(expires) });
@@ -350,26 +355,101 @@ function favoriteApiGet_(action, e) {
   return { ok: false, error: 'Неизвестный action.' };
 }
 
+function favoriteInvalidSession_() {
+  return { ok: false, code: 'session_expired', error: 'Сессия недействительна или истекла.' };
+}
+
+function favoriteChangeSession_(action, token, code) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    // Look up the row under the same lock as rotation, logout and session cleanup.
+    var now = favoriteNow_();
+    var session = favoriteSession_(token, now);
+    if (!session) return favoriteInvalidSession_();
+    var cache = CacheService.getScriptCache();
+    var key = 'favorite_renew_' + session.hash;
+    if (action == 'favorite_logout') {
+      session.sheet.getRange(session.row, 6).setValue('revoked');
+      session.sheet.getRange(session.row, 10).setValue(favoriteIso_(now));
+      SpreadsheetApp.flush();
+      cache.remove(key);
+      return { ok: true };
+    }
+
+    var pending = JSON.parse(cache.get(key) || 'null');
+    if (action == 'favorite_renew_start') {
+      if (pending && now.getTime() < pending.retryAt) {
+        if (!pending.attempts) throw new Error('Запросите новый код через минуту.');
+        return { ok: true, expires_at: favoriteIso_(new Date(pending.expires)) };
+      }
+      var expires = Math.min(now.getTime() + FAVORITE_LOGIN_TTL_MS_, Date.parse(session.expires_at));
+      var otp = favoriteCode_();
+      pending = {
+        hash: favoriteHash_(token + ':' + otp), attempts: 5,
+        expires: expires, retryAt: now.getTime() + 60000
+      };
+      cache.put(key, JSON.stringify(pending), Math.ceil((expires - now.getTime()) / 1000));
+    } else {
+      if (!pending || now.getTime() >= pending.expires || !pending.attempts) {
+        throw new Error('Код недействителен. Запросите новый код.');
+      }
+      if (typeof code != 'string' || !/^[0-9]{8}$/.test(code) ||
+          favoriteHash_(token + ':' + code) != pending.hash) {
+        pending.attempts--;
+        cache.put(key, JSON.stringify(pending), Math.ceil((pending.expires - now.getTime()) / 1000));
+        throw new Error(pending.attempts ? 'Неверный код. Попробуйте ещё раз.' : 'Попытки закончились. Запросите новый код.');
+      }
+
+      var next = favoriteToken_();
+      var until = favoriteIso_(new Date(now.getTime() + FAVORITE_SESSION_TTL_MS_));
+      // Replace the hash and expiry together. A replay can no longer find this row by the old token.
+      session.sheet.getRange(session.row, 4, 1, 7).setValues([[
+        favoriteHash_(next), session.chat_id, 'active', '', until, session.created_at, favoriteIso_(now)
+      ]]);
+      SpreadsheetApp.flush();
+      cache.remove(key);
+      return { ok: true, session: next, expires_at: until };
+    }
+  } finally {
+    lock.releaseLock();
+  }
+
+  try {
+    tg('sendMessage', {
+      chat_id: session.chat_id, parse_mode: 'HTML',
+      text: 'Код продления синхронизации ML Schools: <code>' + otp + '</code>\n\n' +
+        'Введите его на сайте в течение 10 минут, пока сессия активна. Никому не сообщайте код. ' +
+        'Если вы не запрашивали продление, проигнорируйте сообщение.'
+    });
+  } catch (err) {
+    lock.waitLock(30000);
+    try {
+      var current = JSON.parse(cache.get(key) || 'null');
+      if (current && current.hash == pending.hash) {
+        cache.put(key, JSON.stringify({ attempts: 0, retryAt: pending.retryAt }), 60);
+      }
+    } finally {
+      lock.releaseLock();
+    }
+    throw new Error('Не удалось отправить код в Telegram. Проверьте доступ к боту и повторите через минуту.');
+  }
+  return { ok: true, expires_at: favoriteIso_(new Date(expires)) };
+}
+
 function favoriteApiPost_(action, body) {
   action = String(action || '');
   body = body && typeof body == 'object' ? body : {};
-  if (action == 'favorite_logout') {
-    var logoutSession = favoriteSession_(String(body.session || ''));
-    if (!logoutSession) throw new Error('Сессия недействительна или истекла.');
-    var logoutSheet = favoriteSheet_('Sessions');
-    var logoutLock = LockService.getScriptLock();
-    logoutLock.waitLock(30000);
-    try {
-      logoutSheet.getRange(logoutSession.row, 6).setValue('revoked');
-      logoutSheet.getRange(logoutSession.row, 10).setValue(favoriteIso_(favoriteNow_()));
-      SpreadsheetApp.flush();
-    } finally {
-      logoutLock.releaseLock();
-    }
-    return { ok: true };
+  var token = String(body.session || '');
+  if (action == 'favorite_logout' || action == 'favorite_renew_start' || action == 'favorite_renew_confirm') {
+    return favoriteChangeSession_(action, token, body.code);
   }
-  var session = favoriteSession_(String(body.session || ''));
-  if (!session) throw new Error('Сессия недействительна или истекла.');
+  var session = favoriteSession_(token);
+  if (action == 'favorite_session_status') {
+    return session ? { ok: true, status: 'active', expires_at: session.expires_at }
+      : { ok: true, status: 'expired' };
+  }
+  if (!session) return favoriteInvalidSession_();
   if (action == 'favorite_sync') return favoriteUpdateIds_(session, body.ids, 'sync');
   if (action == 'favorite_add' || action == 'favorite_remove') {
     return favoriteUpdateIds_(session, [body.program_id], action == 'favorite_add' ? 'add' : 'remove');

@@ -483,14 +483,13 @@ def _append_ids(gid, read, before, ids):
         address = chr(65 + digit) + address
     values = [[watchlist.ID_HEADER], *[[value] for value in ids]]
 
-    def check():
-        rows = read()
-        index = len(before[0])
-        saved = len(rows) == len(values) and all(
-            (row[index] if len(row) > index else '') == value[0] for row, value in zip(rows, values))
-        return saved, rows == before
-
-    if not _write_checked(gid, address + '1', values, check) or not check()[0]:
+    if read() != before:
+        raise RuntimeError(f'Лист {gid} изменился перед записью ID. Повторите миграцию после сверки.')
+    update_values(gid, address + '1', values)
+    index = len(before[0])
+    rows = read()
+    if len(rows) != len(values) or any(
+            (row[index] if len(row) > index else '') != value[0] for row, value in zip(rows, values)):
         raise RuntimeError(f'Не подтверждена запись ID на листе {gid}. Проверьте изменения и повторите миграцию.')
 
 
@@ -544,8 +543,8 @@ def sync_watch(rows):
         return
     last = max(len(before), len(data))
     if _watch_snapshot() != before or LIST.read_text(encoding='utf-8') != text:
-    blanks = [[''] * len(data[0])] * (last - len(data))
         raise RuntimeError('Список наблюдения изменился во время синхронизации')
+    blanks = [[''] * len(data[0])] * (last - len(data))
     update_values(WATCH_GID, 'A1', data + blanks)
     until = time.monotonic() + 35
     while _watch_snapshot() != data:
@@ -576,6 +575,14 @@ def write_sheet(before, changes):
         if stale:
             conflicts.add(i)
             logging.warning('Строка %s изменилась или занята; пропускаю до повторной сверки', i)
+            continue
+        if watchlist.ID_HEADER in patch:
+            # Write a promoted row and its permanent ID in one request, skipping moderator columns.
+            start = min(patch.keys() - {watchlist.ID_HEADER})
+            values = [patch.get(column) for column in COLUMNS[COLUMNS.index(start):]]
+            values.extend([None] * (id_column - len(COLUMNS)))
+            values.append(patch[watchlist.ID_HEADER])
+            update_values(GID, start + str(i), [values])
             continue
         keys = sorted(patch)
         while keys:

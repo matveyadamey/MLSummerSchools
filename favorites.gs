@@ -3,10 +3,10 @@
 var FAVORITE_ID_RE_ = /^[0-9a-f]{16}$/;
 var FAVORITE_LOGIN_TTL_MS_ = 10 * 60 * 1000;
 var FAVORITE_SESSION_TTL_MS_ = 30 * 24 * 60 * 60 * 1000;
-var FAVORITE_HEADERS_ = ['ChatId', 'ProgramId', 'AddedAt', 'Alert7', 'Alert3', 'Alert1'];
+var FAVORITE_HEADERS_ = ['ChatId', 'ProgramId', 'AddedAt', 'Alert7', 'Alert3', 'Alert1', 'AlertDeadline'];
 var FAVORITE_SESSION_HEADERS_ = [
   'Type', 'LoginId', 'CodeHash', 'SessionHash', 'ChatId', 'Status',
-  'LoginExpiresAt', 'SessionExpiresAt', 'CreatedAt', 'UpdatedAt'
+  'LoginExpiresAt', 'SessionExpiresAt', 'CreatedAt', 'UpdatedAt', 'Warn7', 'Warn1', 'LastChange'
 ];
 
 function favoriteProperty_(key) {
@@ -73,19 +73,9 @@ function favoriteValidId_(value) {
   return typeof value == 'string' && FAVORITE_ID_RE_.test(value);
 }
 
-function favoriteCleanIds_(ids, allowed, strict) {
-  if (!Array.isArray(ids)) throw new Error('ids должен быть массивом.');
-  if (ids.length > 200) throw new Error('Слишком много программ в избранном.');
-  var seen = {};
-  ids.forEach(function (id) {
-    if (!favoriteValidId_(id)) throw new Error('Некорректный ID программы.');
-    if (allowed && !allowed[id]) {
-      if (strict) throw new Error('Программа больше не найдена в каталоге.');
-      return;
-    }
-    seen[id] = true;
-  });
-  return Object.keys(seen).sort();
+function favoriteAccount_(chatId) {
+  // Stable across sessions, without putting Telegram IDs in browser storage.
+  return favoriteHash_('favorites:' + favoriteNeed_('FAVORITES_SHEET_ID') + ':' + chatId);
 }
 
 function favoriteNow_() {
@@ -143,7 +133,8 @@ function favoriteSession_(token, now) {
       hash: hash,
       chat_id: String(row[4] || ''),
       expires_at: favoriteIso_(expires),
-      created_at: row[8]
+      created_at: row[8],
+      lastChange: String(row[12] || '')
     };
   }
   return null;
@@ -262,6 +253,7 @@ function favoriteAuthStatus_(loginId) {
     var now = favoriteNow_();
     var sessionExpires = new Date(now.getTime() + FAVORITE_SESSION_TTL_MS_);
     var sheet = favoriteSheet_('Sessions');
+    favoriteEnsureHeaders_(sheet, FAVORITE_SESSION_HEADERS_);
     favoriteCleanupSessions_(sheet, now);
     var token = favoriteToken_();
     var row = [
@@ -273,7 +265,8 @@ function favoriteAuthStatus_(loginId) {
       status: 'issued', expires_at: favoriteIso_(sessionExpires)
     }), 600);
     SpreadsheetApp.flush();
-    return { ok: true, status: 'linked', session: token, expires_at: favoriteIso_(sessionExpires), renewal: true };
+    return { ok: true, status: 'linked', session: token, account: favoriteAccount_(pending.chat_id),
+      expires_at: favoriteIso_(sessionExpires), renewal: true };
   } finally {
     lock.releaseLock();
   }
@@ -283,23 +276,22 @@ function favoriteCleanupSessions_(sheet, now) {
   var last = sheet.getLastRow();
   if (last < 2) return;
   var rows = sheet.getRange(2, 1, last - 1, FAVORITE_SESSION_HEADERS_.length).getValues();
+  var count = 0;
   for (var i = rows.length - 1; i >= 0; i--) {
     var row = rows[i];
-    var sessionExpires = new Date(String(row[7] || ''));
-    var status = String(row[5] || '');
-    var staleSession = (status == 'revoked' || status == 'active') &&
-      isFinite(sessionExpires.getTime()) && sessionExpires.getTime() <= now.getTime();
-    if (staleSession) sheet.deleteRow(i + 2);
+    if (row[5] == 'revoked' || new Date(row[7]).getTime() <= now.getTime()) {
+      count++;
+    } else if (count) {
+      sheet.deleteRows(i + 3, count);
+      count = 0;
+    }
   }
-  if (sheet.getLastRow() > 1001) {
-    var excess = sheet.getLastRow() - 1001;
-    sheet.deleteRows(2, excess);
-  }
+  if (count) sheet.deleteRows(2, count);
 }
 
 function favoriteIdsForSession_(chatId) {
   var sheet = favoriteSheet_('Favorites');
-  var rows = favoriteRows_(sheet, FAVORITE_HEADERS_.length);
+  var rows = favoriteRows_(sheet, 2);
   var seen = {};
   rows.forEach(function (row) {
     if (String(row[0]) == String(chatId) && favoriteValidId_(String(row[1]))) seen[String(row[1])] = true;
@@ -307,39 +299,70 @@ function favoriteIdsForSession_(chatId) {
   return Object.keys(seen).sort();
 }
 
-function favoriteUpdateIds_(session, ids, mode) {
-  var clean = favoriteCleanIds_(ids, favoriteCatalogIds_(), mode == 'add');
-  var sheet = favoriteSheet_('Favorites');
+function favoriteSnapshot_(session, ids) {
+  return { ok: true, ids: ids, account: favoriteAccount_(session.chat_id),
+    expires_at: session.expires_at, renewal: true };
+}
+
+function favoriteUpdateIds_(token, body, adding) {
+  var ids = body.ids || [body.program_id];
+  if (!Array.isArray(ids) || !ids.length || ids.length > 200 || !ids.every(favoriteValidId_)) {
+    return { ok: false, code: 'invalid_favorite', error: 'Некорректный список закладок.' };
+  }
+  var op = body.operation || '';
+  if (op && (typeof op != 'string' || !/^[0-9a-f-]{36}$/.test(op))) {
+    throw new Error('Некорректный идентификатор изменения.');
+  }
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var rows = favoriteRows_(sheet, FAVORITE_HEADERS_.length);
-    var existing = {};
-    var rowById = {};
-    rows.forEach(function (row, index) {
-      if (String(row[0]) != session.chat_id || !favoriteValidId_(String(row[1]))) return;
-      var id = String(row[1]);
-      existing[id] = true;
-      rowById[id] = index + 2;
-    });
-    if (mode == 'sync') {
-      var total = Object.keys(existing).length;
-      clean.forEach(function (id) {
-        if (!existing[id] && total < 200) {
-          sheet.appendRow([session.chat_id, id, favoriteIso_(favoriteNow_()), '', '', '']);
-          total++;
-        }
-      });
-    } else if (mode == 'add') {
-      if (!existing[clean[0]]) {
-        if (Object.keys(existing).length >= 200) throw new Error('В избранном не больше 200 программ.');
-        sheet.appendRow([session.chat_id, clean[0], favoriteIso_(favoriteNow_()), '', '', '']);
-      }
-    } else if (mode == 'remove') {
-      if (rowById[clean[0]]) sheet.deleteRow(rowById[clean[0]]);
+    var session = favoriteSession_(token);
+    if (!session) return favoriteInvalidSession_();
+    if (body.account && body.account !== favoriteAccount_(session.chat_id)) {
+      throw new Error('Аккаунт изменился. Обновите страницу.');
     }
+    var sheet = favoriteSheet_('Favorites');
+    var rows = favoriteRows_(sheet, 2);
+    var existing = {};
+    rows.forEach(function (row, index) {
+      if (String(row[0]) == session.chat_id && favoriteValidId_(String(row[1]))) {
+        existing[row[1]] = index + 2;
+      }
+    });
+    // The browser serializes writes. A response lost after commit must not
+    // replay an addition that another device has already removed.
+    if (op && op == session.lastChange) return favoriteSnapshot_(session, Object.keys(existing).sort());
+    if (adding) {
+      var allowed = favoriteCatalogIds_();
+      var count = Object.keys(existing).length;
+      var added = [];
+      var now = favoriteIso_(favoriteNow_());
+      ids.forEach(function (id) {
+        if (existing[id]) return;
+        if (!allowed[id] || count >= 200) return;
+        added.push([session.chat_id, id, now, '', '', '', '']);
+        existing[id] = true;
+        count++;
+      });
+      if (added.length) {
+        var start = sheet.getLastRow() + 1;
+        var capacity = sheet.getMaxRows();
+        var missing = start + added.length - 1 - capacity;
+        if (missing > 0) sheet.insertRowsAfter(capacity, missing);
+        sheet.getRange(start, 1, added.length, FAVORITE_HEADERS_.length).setValues(added);
+      }
+    } else {
+      var remove = [];
+      ids.forEach(function (id) {
+        if (!existing[id]) return;
+        remove.push(existing[id]);
+        delete existing[id];
+      });
+      remove.sort(function (a, b) { return b - a; }).forEach(function (row) { sheet.deleteRow(row); });
+    }
+    if (op) session.sheet.getRange(session.row, 13).setValue(op);
     SpreadsheetApp.flush();
-    return { ok: true, ids: favoriteIdsForSession_(session.chat_id) };
+    return favoriteSnapshot_(session, Object.keys(existing).sort());
   } finally {
     lock.releaseLock();
   }
@@ -444,16 +467,17 @@ function favoriteApiPost_(action, body) {
   if (action == 'favorite_logout' || action == 'favorite_renew_start' || action == 'favorite_renew_confirm') {
     return favoriteChangeSession_(action, token, body.code);
   }
+  if (action == 'favorite_add' || action == 'favorite_remove') {
+    return favoriteUpdateIds_(token, body, action == 'favorite_add');
+  }
   var session = favoriteSession_(token);
   if (action == 'favorite_session_status') {
     return session ? { ok: true, status: 'active', expires_at: session.expires_at, renewal: true }
       : { ok: true, status: 'expired', renewal: false };
   }
   if (!session) return favoriteInvalidSession_();
-  if (action == 'favorite_sync') return favoriteUpdateIds_(session, body.ids, 'sync');
-  if (action == 'favorite_add' || action == 'favorite_remove') {
-    return favoriteUpdateIds_(session, [body.program_id], action == 'favorite_add' ? 'add' : 'remove');
-  }
+  // Local snapshots (including those posted by old tabs) are never a list of additions.
+  if (action == 'favorite_sync') return favoriteSnapshot_(session, favoriteIdsForSession_(session.chat_id));
   return { ok: false, error: 'Неизвестный action.' };
 }
 
@@ -573,11 +597,23 @@ function favoriteBotLink_(title, url) {
   return '<a href="' + favoriteBotHtml_(url) + '">' + favoriteBotHtml_(title) + '</a>';
 }
 
-function favoriteBotDeadline_(entry, now) {
+// Both dates are calendar days represented at UTC midnight, as in docs/calendar.mjs.
+function favoriteToday_(now) {
+  return new Date(Utilities.formatDate(now, 'Europe/Moscow', 'yyyy-MM-dd') + 'T00:00:00Z');
+}
+
+function favoriteBotEntry_(program, today) {
+  var value = String(program.deadline || '');
+  var date = new Date(value + 'T00:00:00Z');
+  if (!isFinite(date.getTime()) || date.toISOString().slice(0, 10) != value) date = null;
+  return { program: program, date: date, left: date ? (date - today) / 86400000 : Infinity };
+}
+
+function favoriteBotDeadline_(entry, today) {
   var date = entry.date;
   if (!date) return 'Срок не указан';
   var day = date.getUTCDate() + ' ' + MONTHS[date.getUTCMonth()];
-  if (date.getUTCFullYear() != now.getUTCFullYear()) day += ' ' + date.getUTCFullYear();
+  if (date.getUTCFullYear() != today.getUTCFullYear()) day += ' ' + date.getUTCFullYear();
   var left = entry.left;
   if (left < 0) return 'Срок прошёл · ' + day;
   if (left == 0) return 'Сегодня · ' + day;
@@ -586,28 +622,38 @@ function favoriteBotDeadline_(entry, now) {
   return day;
 }
 
-function favoriteBotList_(entries, now, alerts) {
-  var text = alerts ? '<b>Дедлайны избранных школ</b>' : '<b>Избранное</b> · ' + entries.length;
-  if (!entries.length) return text + '\n\nПока здесь ничего нет.';
+function favoriteBotPages_(entries, today, alerts) {
+  var header = alerts ? '<b>Дедлайны избранных школ</b>' : '<b>Избранное</b> · ' + entries.length;
+  var page = { text: header, entries: [] };
+  var pages = [page];
+  if (!entries.length) page.text += '\n\nПока здесь ничего нет.';
   entries.sort(function (a, b) {
     if ((a.left < 0) != (b.left < 0)) return a.left < 0 ? 1 : -1;
     return a.left - b.left;
   });
   var previous;
-  for (var i = 0; i < entries.length; i++) {
-    var entry = entries[i];
+  entries.forEach(function (entry) {
     var program = entry.program;
     var url = alerts ? String(program.url || '').trim() : '';
-    if (!/^https?:\/\/[^\s]+$/i.test(url)) url = favoriteBotProgramUrl_(program);
-    var section = entry.left == previous ? '' : '\n\n<b>' + favoriteBotDeadline_(entry, now) + '</b>';
-    var line = '\n• ' + favoriteBotLink_(program.title || 'Без названия', url);
-    if (!alerts && text.length + section.length + line.length > 3800) {
-      return text + '\n\n<i>Список сокращён: откройте сайт для полного списка.</i>';
+    if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 2048) url = favoriteBotProgramUrl_(program);
+    // Bound a single line before escaping. Never split an HTML entity, link or surrogate pair.
+    var title = String(program.title || 'Без названия');
+    if (title.length > 512) title = title.slice(0, 512).replace(/[\uD800-\uDBFF]$/, '') + '…';
+    var link = favoriteBotLink_(title, url);
+    if (link.length > 3500) link = favoriteBotLink_(title, favoriteBotProgramUrl_(program));
+    var line = '\n• ' + link;
+    var section = '\n\n<b>' + favoriteBotDeadline_(entry, today) + '</b>';
+    // Leave room for the login confirmation prepended to the first reply.
+    if (page.text.length + (entry.left == previous ? 0 : section.length) + line.length > 3800) {
+      page = { text: header, entries: [] };
+      pages.push(page);
     }
-    text += section + line;
+    if (!page.entries.length || entry.left != previous) page.text += section;
+    page.text += line;
+    page.entries.push(entry);
     previous = entry.left;
-  }
-  return text;
+  });
+  return pages;
 }
 
 function favoriteBotFavoritesResult_(chatId) {
@@ -615,18 +661,17 @@ function favoriteBotFavoritesResult_(chatId) {
   var catalog = favoriteCatalog_();
   var byId = {};
   catalog.forEach(function (program) { byId[String(program.id)] = program; });
-  var now = favoriteNow_();
+  var today = favoriteToday_(favoriteNow_());
   var entries = [];
   ids.forEach(function (id) {
-    var program = byId[id];
-    if (!program) return;
-    var date = favoriteDateOnly_(program.deadline);
-    entries.push({ program: program, date: date, left: date ? favoriteDaysLeft_(date, now) : Infinity });
+    if (byId[id]) entries.push(favoriteBotEntry_(byId[id], today));
   });
+  var pages = favoriteBotPages_(entries, today, false);
   return {
     ok: true,
     handled: true,
-    reply: favoriteBotList_(entries, now, false),
+    reply: pages[0].text,
+    moreReplies: pages.slice(1).map(function (page) { return page.text; }),
     parse_mode: 'HTML'
   };
 }
@@ -638,82 +683,140 @@ function favoriteCatalog_() {
   return catalog;
 }
 
-function favoriteDateOnly_(value) {
-  var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
-  if (!match) return null;
-  var date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  return isFinite(date.getTime()) ? date : null;
+function favoriteRecipients_(sheet, now) {
+  var recipients = Object.create(null);
+  favoriteRows_(sheet, FAVORITE_SESSION_HEADERS_.length).forEach(function (row, index) {
+    var chatId = String(row[4] || '');
+    if (!chatId || row[5] != 'active') return;
+    var expires = new Date(row[7]);
+    var remaining = expires - now;
+    if (!(remaining > 0)) return;
+    if (!recipients[chatId]) recipients[chatId] = { warnings: {}, entries: {} };
+    if (remaining > 7 * 86400000) return;
+
+    // Expiry is an instant, not a calendar deadline. A renewed session has a new key.
+    var key = favoriteIso_(expires);
+    var warnings = recipients[chatId].warnings;
+    var column = remaining <= 86400000 ? 12 : 11;
+    if (!warnings[key]) warnings[key] = { expires: expires, column: column, rows: [], sent: false };
+    if (new Date(row[column - 1]).getTime() == expires.getTime()) warnings[key].sent = true;
+    else warnings[key].rows.push(index + 2);
+  });
+  return recipients;
 }
 
-function favoriteDaysLeft_(date, now) {
-  var today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  return Math.round((date.getTime() - today.getTime()) / 86400000);
+function favoriteQueueDeadlines_(sheet, catalog, recipients, today) {
+  var byId = {};
+  catalog.forEach(function (program) {
+    if (program && favoriteValidId_(String(program.id))) byId[program.id] = favoriteBotEntry_(program, today);
+  });
+  var rows = favoriteRows_(sheet, FAVORITE_HEADERS_.length);
+  var changed = false;
+  rows.forEach(function (row, index) {
+    var entry = byId[String(row[1])];
+    if (!entry || !entry.date) return;
+    var previous = row[6];
+    if (previous instanceof Date) {
+      previous = Utilities.formatDate(previous, sheet.getParent().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+    }
+    var deadline = entry.program.deadline;
+    var recipient = recipients[String(row[0])];
+    [7, 3, 1].forEach(function (threshold, i) {
+      // Old sheets have receipts but no deadline. Keep plausible receipts on first migration.
+      if (previous != deadline && (previous || entry.left > threshold)) row[3 + i] = '';
+      if (!recipient || entry.left < 0 || entry.left > threshold || row[3 + i]) return;
+      var id = entry.program.id;
+      if (!recipient.entries[id]) {
+        recipient.entries[id] = { program: entry.program, date: entry.date, left: entry.left, receipts: [] };
+      }
+      recipient.entries[id].receipts.push({ row: index + 2, column: 4 + i });
+    });
+    if (previous != deadline) {
+      row[6] = deadline;
+      changed = true;
+    }
+  });
+  // Persist postponements even when the new deadline is months away or the chat is inactive.
+  if (changed) sheet.getRange(2, 4, rows.length, 4).setValues(rows.map(function (row) { return row.slice(3, 7); }));
 }
 
-function favoriteAlertColumn_(threshold) {
-  return threshold == 7 ? 4 : threshold == 3 ? 5 : 6;
+function favoriteDeliver_(chatId, text) {
+  try {
+    tg('sendMessage', { chat_id: chatId, text: text, parse_mode: 'HTML', disable_web_page_preview: true });
+    return true;
+  } catch (err) {
+    // Do not log addresses, tokens or Telegram response bodies.
+    Logger.log('Не удалось отправить напоминание в Telegram. Код: ' + (err.telegramCode || 'нет'));
+    return false;
+  }
+}
+
+function favoriteNotify_(chatId, recipient, sessions, favorites, today, timestamp, result) {
+  var keys = Object.keys(recipient.warnings);
+  for (var i = 0; i < keys.length; i++) {
+    var expiry = keys[i];
+    var warning = recipient.warnings[expiry];
+    if (!warning.sent) {
+      var text = 'До окончания синхронизации избранного ML Schools осталось не больше ' +
+        (warning.column == 12 ? 'суток' : '7 дней') + ' (' +
+        Utilities.formatDate(warning.expires, 'Europe/Moscow', 'dd.MM.yyyy HH:mm') + ' МСК).\n\n' +
+        'На устройстве, где истекает сессия, откройте ' + favoriteBotLink_('сайт', favoriteBotSiteUrl_()) +
+        ', в окне синхронизации нажмите «Продлить на 30 дней через Telegram» и введите на сайте код из чата с ботом.';
+      if (!favoriteDeliver_(chatId, text)) return false;
+      result.warned++;
+    }
+    warning.rows.forEach(function (row) { sessions.getRange(row, warning.column).setValue(expiry); });
+  }
+
+  var entries = Object.values(recipient.entries);
+  if (!entries.length) return true;
+  var pages = favoriteBotPages_(entries, today, true);
+  for (var p = 0; p < pages.length; p++) {
+    var page = pages[p];
+    if (!favoriteDeliver_(chatId, page.text)) return false;
+    page.entries.forEach(function (entry) {
+      entry.receipts.forEach(function (receipt) {
+        favorites.getRange(receipt.row, receipt.column).setValue(timestamp);
+        result.sent++;
+      });
+    });
+  }
+  return true;
 }
 
 function sendFavoriteAlerts() {
   favoriteRequireEnabled_();
-  var catalog = favoriteCatalog_();
-  var byId = {};
-  catalog.forEach(function (program) {
-    if (program && favoriteValidId_(String(program.id))) byId[String(program.id)] = program;
-  });
-  var favoritesSheet = favoriteSheet_('Favorites');
-  var sessionsSheet = favoriteSheet_('Sessions');
-  var favoriteRows = favoriteRows_(favoritesSheet, FAVORITE_HEADERS_.length);
-  var sessionRows = favoriteRows_(sessionsSheet, FAVORITE_SESSION_HEADERS_.length);
-  var sessions = {};
-  var now = favoriteNow_();
-  sessionRows.forEach(function (row, index) {
-    var expires = new Date(String(row[7] || ''));
-    if (String(row[5]) == 'active' && String(row[4]) &&
-        isFinite(expires.getTime()) && expires.getTime() > now.getTime()) {
-      sessions[String(row[4])] = { chat_id: String(row[4]), row: index + 2 };
-    }
-  });
-  var pending = {};
-  favoriteRows.forEach(function (row, index) {
-    var session = sessions[String(row[0])];
-    var program = byId[String(row[1])];
-    if (!session || !program) return;
-    var deadline = favoriteDateOnly_(program.deadline);
-    if (!deadline) return;
-    var left = favoriteDaysLeft_(deadline, now);
-    [7, 3, 1].forEach(function (threshold) {
-      var column = favoriteAlertColumn_(threshold);
-      if (left < 0 || left > threshold || row[column - 1]) return;
-      if (!pending[session.chat_id]) pending[session.chat_id] = [];
-      pending[session.chat_id].push({ row: index + 2, column: column, program: program, date: deadline, left: left });
-    });
-  });
-  var chatIds = Object.keys(pending);
-  if (!chatIds.length) return { ok: true, sent: 0 };
+  if (typeof tg != 'function') throw new Error('Не найден Telegram helper tg().');
+  var result = { ok: true, sent: 0, warned: 0, failed: 0 };
+  var catalog;
+  try {
+    catalog = favoriteCatalog_();
+  } catch (err) {
+    Logger.log('Каталог недоступен. Проверяем только сроки действия сессий.');
+    result.ok = false;
+  }
+
+  // Read row numbers and receipts under the same lock as deletion, renewal and other runs.
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var sent = 0;
-    chatIds.forEach(function (chatId) {
-      var notices = pending[chatId];
-      var displayed = {};
-      var entries = notices.filter(function (notice) {
-        var id = notice.program.id;
-        if (displayed[id]) return false;
-        displayed[id] = true;
-        return true;
-      });
-      var text = favoriteBotList_(entries, now, true);
-      if (typeof tg != 'function') throw new Error('Не найден Telegram helper tg().');
-      tg('sendMessage', { chat_id: chatId, text: text, parse_mode: 'HTML', disable_web_page_preview: true });
-      notices.forEach(function (notice) {
-        favoritesSheet.getRange(notice.row, notice.column).setValue(favoriteIso_(now));
-      });
-      sent += notices.length;
+    var sessions = favoriteSheet_('Sessions');
+    var favorites = favoriteSheet_('Favorites');
+    favoriteEnsureHeaders_(sessions, FAVORITE_SESSION_HEADERS_);
+    favoriteEnsureHeaders_(favorites, FAVORITE_HEADERS_);
+    var now = favoriteNow_();
+    var today = favoriteToday_(now);
+    var recipients = favoriteRecipients_(sessions, now);
+    if (catalog) favoriteQueueDeadlines_(favorites, catalog, recipients, today);
+    var timestamp = favoriteIso_(now);
+    Object.keys(recipients).forEach(function (chatId) {
+      if (!favoriteNotify_(chatId, recipients[chatId], sessions, favorites, today, timestamp, result)) {
+        result.failed++;
+        result.ok = false;
+      }
     });
     SpreadsheetApp.flush();
-    return { ok: true, sent: sent };
+    return result;
   } finally {
     lock.releaseLock();
   }

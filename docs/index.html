@@ -9,9 +9,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;family=Inter:wght@400;500;600;700;800&amp;family=Source+Serif+4:wght@600;700&amp;display=swap">
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="styles.css?v=15">
+  <link rel="stylesheet" href="styles.css?v=16">
   <link rel="icon" href="logo.png" type="image/png">
-  <script type="module" src="app.mjs?v=15"></script>
+  <script type="module" src="app.mjs?v=16"></script>
 </head>
 <body>
   <header><div class="wrap top">
@@ -41,6 +41,7 @@
     </div>
   </section>
   <main class="wrap">
+    <div id="sync-notice" class="sync-warning" role="status" hidden><span></span><button class="btn"></button></div>
     <div class="hero">
       <div class="illustration" aria-hidden="true"></div>
       <div class="intro">
@@ -91,6 +92,7 @@
       <button id="share" class="btn"><i data-icon="link"></i><span>Скопировать ссылку</span></button>
       <button id="save" class="icon-btn" aria-label="В избранное"><i data-icon="bookmark"></i></button>
     </div>
+    <div id="detail-sync" class="sync-warning" role="status" hidden></div>
     <div id="story"></div>
     <div id="detail-actions"></div>
   </dialog>

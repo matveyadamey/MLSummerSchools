@@ -402,6 +402,10 @@ function doPost(e) {
         };
         if (favoriteResult.parse_mode) favoritePayload.parse_mode = favoriteResult.parse_mode;
         tg('sendMessage', favoritePayload);
+        (favoriteResult.moreReplies || []).forEach(function (text) {
+          favoritePayload.text = text;
+          tg('sendMessage', favoritePayload);
+        });
       } catch (err) {
         Logger.log('Ответ бота избранного: ' + err.message);
       }

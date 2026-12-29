@@ -1,17 +1,44 @@
 """Local candidate records and their read-only Google Sheets projection."""
+import hashlib
 import re
 from datetime import date
 from urllib.parse import urlsplit
 
+ID_HEADER = 'ID программы'
+ID_MARKER = re.compile(r' <!-- id:([0-9a-f]{16}) -->$', re.M)
 HEADERS = ['Программа / источник', 'Срок подачи', 'Статус', 'Что нужно уточнить',
-           'Сайт', 'Источник 2', 'Источник 3', 'Источник 4']
+           'Сайт', 'Источник 2', 'Источник 3', 'Источник 4', ID_HEADER]
 OPEN = 'Открытый набор'
 WAIT = 'Ждем анонс'
 CLOSED = 'Закрыто,'
 
 
+def legacy_id(url, title):
+    key = url.rstrip('/') + '\n' + ' '.join(title.casefold().split())
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def marker_id(line):
+    match = ID_MARKER.search(line)
+    return match[1] if match else None
+
+
+def pin_ids(text):
+    """The projection is sorted on each sync; keep its key with the local source."""
+    before, active = text.split('\n' + OPEN, 1)
+    active, after = active.split('\n' + CLOSED, 1)
+    lines = active.split('\n')
+    for index, line in enumerate(lines):
+        if ' | ' not in line or marker_id(line):
+            continue
+        name, _, _, links = parse(line)
+        program_id = legacy_id(links[0] if links else '', name.strip())
+        lines[index] += f' <!-- id:{program_id} -->'
+    return before + '\n' + OPEN + '\n'.join(lines) + '\n' + CLOSED + after
+
+
 def parse(line):
-    name, deadline, reason, sources = line.split(' | ')
+    name, deadline, reason, sources = ID_MARKER.sub('', line).split(' | ')
     for value in (name, reason):
         if (not value.strip() or len(value) > 2000 or value.lstrip().startswith(('=', '+', '-', '@', "'"))
                 or re.search(r'[|\x00-\x1f]', value)):
@@ -35,6 +62,8 @@ def proposal(previous, fields, source, note):
     if 'D' in fields:
         deadline = fields['D'] or '—'
     line = ' | '.join((name, deadline, note.strip(), ' '.join(links)))
+    if previous and (program_id := marker_id(previous)):
+        line += f' <!-- id:{program_id} -->'
     parse(line)
     return line
 
@@ -46,6 +75,7 @@ def table(text, known, today):
     future, _ = future.split('\n' + CLOSED, 1)
     result = []
     seen = set()
+    ids = set()
     for section, status in ((current, 'Уточняем'), (future, 'Ждём анонс')):
         for line in section.partition('\n')[2].splitlines():
             if not line or line.startswith('Пока на официальной'):
@@ -58,7 +88,12 @@ def table(text, known, today):
             seen.add(name.casefold())
             expired = deadline != '—' and deadline < today
             label = 'Срок прошёл' if expired else 'Уточняем' if deadline != '—' else status
-            result.append([name, deadline, label, reason, *links, *([''] * (4 - len(links)))])
+            program_id = marker_id(line) or legacy_id(links[0] if links else '', name.strip())
+            if program_id in ids:
+                raise ValueError('Повтор ID в наблюдении: ' + name)
+            ids.add(program_id)
+            # USER_ENTERED must not coerce numeric-looking hashes to floats or dates.
+            result.append([name, deadline, label, reason, *links, *([''] * (4 - len(links))), 'id:' + program_id])
     result.sort(key=lambda r: (r[2] == 'Срок прошёл', r[1], r[2] == 'Ждём анонс', r[0].casefold()))
     for row in result:
         if row[1] != '—':

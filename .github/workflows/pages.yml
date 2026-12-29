@@ -8,6 +8,7 @@ on:
       - 'site/**'
       - 'telegram_feed.py'
       - 'education.py'
+      - 'watchlist.py'
       - 'sheets_client.py'
       - 'requirements-site.txt'
       - 'scripts/check_secrets.py'

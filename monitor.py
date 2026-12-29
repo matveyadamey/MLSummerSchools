@@ -73,10 +73,14 @@ def _export(gid):
 
 def snapshot():
     reader = _export(GID)
-    if next(reader, [])[:len(HEADERS)] != HEADERS:
+    headers = next(reader, [])
+    if headers[:len(HEADERS)] != HEADERS:
         raise ValueError('Изменились столбцы Form Responses 1')
+    columns = dict(zip(COLUMNS, range(len(COLUMNS))))
+    if watchlist.ID_HEADER in headers:
+        columns[watchlist.ID_HEADER] = headers.index(watchlist.ID_HEADER)
     # Sheets API omits empty cells at the end of each row.
-    return {i: {col: line[j] if j < len(line) else '' for j, col in enumerate(COLUMNS)}
+    return {i: {col: line[j] if j < len(line) else '' for col, j in columns.items()}
             for i, line in enumerate(reader, 2) if any(line)}
 
 
@@ -84,7 +88,7 @@ def key(value):
     return re.sub(r'[^а-яёa-z0-9]', '', re.sub(r'^https?://(www\.)?', '', value.lower()))
 
 
-def targets(rows):
+def targets(rows, originals=None):
     text = LIST.read_text(encoding='utf-8').split('\nЗакрыто,')[0]
     items = {i: {k: row[k] for k in 'BCDEFGHIJKNQTUVWX'} for i, row in rows.items()
              if row['B'] and row['N'].strip() not in SKIP}
@@ -97,9 +101,10 @@ def targets(rows):
             by_site.setdefault(key(row['C']), set()).add(i)
         if row['B']:
             by_name.setdefault(key(row['B']), set()).add(i)
-    for line in text.split('\nУже в таблице\n', 1)[1].splitlines():
-        if not line or line.startswith(('Открытый набор', 'Ждем анонс', 'Пока на официальной')):
+    for source in text.split('\nУже в таблице\n', 1)[1].splitlines():
+        if not source or source.startswith(('Открытый набор', 'Ждем анонс', 'Пока на официальной')):
             continue
+        line = watchlist.ID_MARKER.sub('', source)
         urls = re.findall(r'https?://[^\s)]+', line)
         matches = set()
         for url in urls:
@@ -116,7 +121,10 @@ def targets(rows):
                 _, deadline, _, _ = watchlist.parse(line)
                 if deadline != '—':
                     item['D'] = deadline
-            items[-len(items)-1] = item
+            i = -len(items)-1
+            if originals is not None:
+                originals[i] = source
+            items[i] = item
     return items
 
 
@@ -272,7 +280,7 @@ def _post_results(posts, batch, gaps):
 
 
 def discover(known, results, gaps, progress):
-    exclusions = LIST.read_text(encoding='utf-8') + '\n' + '\n'.join(known)
+    exclusions = watchlist.ID_MARKER.sub('', LIST.read_text(encoding='utf-8')) + '\n' + '\n'.join(known)
     inputs = {'исключения': exclusions}
     checkpoints = telegram_feed.load(REPORTS)
     feeds = progress['feeds']
@@ -442,13 +450,79 @@ def prepare(rows, result):
 
 
 def _watch_snapshot():
-    width = len(watchlist.HEADERS)
-    data = [(line + [''] * width)[:width] for line in _export(WATCH_GID)]
+    data = list(_export(WATCH_GID))
     while data and not any(data[-1]):
         data.pop()
-    if data and data[0] != watchlist.HEADERS:
+    if not data:
+        return []
+    width = len(data[0])
+    if data[0] not in (watchlist.HEADERS, watchlist.HEADERS[:-1]) or any(len(row) > width for row in data):
         raise ValueError('Изменились столбцы листа «Наблюдение»')
-    return data
+    return [row + [''] * (width - len(row)) for row in data]
+
+
+def _save_pinned(text, pinned):
+    if text == pinned:
+        return
+    with LIST.open(encoding='utf-8', newline='') as current:
+        original = current.read()
+    if original.replace('\r\n', '\n') != text:
+        raise RuntimeError('Список наблюдения изменился при закреплении ID')
+    with NamedTemporaryFile('w', dir=LIST.parent, encoding='utf-8', newline='', delete=False) as tmp:
+        for old, new in zip(original.splitlines(keepends=True), pinned.splitlines(), strict=True):
+            tmp.write(new + old[len(old.rstrip('\r\n')):])
+    Path(tmp.name).replace(LIST)
+
+
+def _append_ids(gid, read, before, ids):
+    # Write a single unused column, including the header, in one atomic Sheets PUT.
+    column = len(before[0]) + 1
+    address = ''
+    while column:
+        column, digit = divmod(column - 1, 26)
+        address = chr(65 + digit) + address
+    values = [[watchlist.ID_HEADER], *[[value] for value in ids]]
+
+    def check():
+        rows = read()
+        index = len(before[0])
+        saved = len(rows) == len(values) and all(
+            (row[index] if len(row) > index else '') == value[0] for row, value in zip(rows, values))
+        return saved, rows == before
+
+    if not _write_checked(gid, address + '1', values, check) or not check()[0]:
+        raise RuntimeError(f'Не подтверждена запись ID на листе {gid}. Проверьте изменения и повторите миграцию.')
+
+
+def migrate_ids():
+    """Owner-only, with monitor and edits paused. Never reseed a migrated tab."""
+    main = list(_export(GID))
+    watch = _watch_snapshot()
+    if not main or main[0][:len(HEADERS)] != HEADERS or any(len(row) > len(main[0]) for row in main):
+        raise ValueError('Проверьте столбцы Form Responses 1 и свободный столбец для ID')
+    if not watch or main[0].count(watchlist.ID_HEADER) > 1:
+        raise ValueError('Проверьте заголовки таблицы перед миграцией')
+    if watch[0] != watchlist.HEADERS:
+        text = LIST.read_text(encoding='utf-8')
+        pinned = watchlist.pin_ids(text)
+        local = watchlist.table(pinned, lambda name, urls: False, date.today().isoformat())
+        local_ids = {row[-1] for row in local[1:]}
+        ids = ['id:' + watchlist.legacy_id(row[4].strip(), row[0].strip()) for row in watch[1:]]
+        if not local_ids.issuperset(ids):
+            raise ValueError('Сначала согласуйте schools.md и «Наблюдение»: не все строки найдены локально')
+    if watchlist.ID_HEADER not in main[0]:
+        ids_main = []
+        for row in main[1:]:
+            title = row[1].strip() if len(row) > 1 else ''
+            url = row[2].strip() if len(row) > 2 else ''
+            # Do not fill blank rows: Sheets uses the last occupied row for appends.
+            value = watchlist.legacy_id(url, title) if title and url else None
+            ids_main.append('id:' + value if value else '')
+        _append_ids(GID, lambda: list(_export(GID)), main, ids_main)
+    if watch[0] != watchlist.HEADERS:
+        _save_pinned(text, pinned)
+        _append_ids(WATCH_GID, _watch_snapshot, watch, ids)
+    print('ID программ закреплены.')
 
 
 def sync_watch(rows):
@@ -458,13 +532,20 @@ def sync_watch(rows):
     data = watchlist.table(text, lambda name, links: key(name) in names or any(key(u) in sites for u in links),
                            date.today().isoformat())
     before = _watch_snapshot()
+    if before and before[0] != watchlist.HEADERS:
+        # Keep the old format until the owner migrates both tabs.
+        data = [row[:-1] for row in data]
+    else:
+        pinned = watchlist.pin_ids(text)
+        _save_pinned(text, pinned)
+        text = pinned
     if before == data:
         logging.info('Наблюдение: без изменений, записей: %d', len(data) - 1)
         return
     last = max(len(before), len(data))
     if _watch_snapshot() != before or LIST.read_text(encoding='utf-8') != text:
+    blanks = [[''] * len(data[0])] * (last - len(data))
         raise RuntimeError('Список наблюдения изменился во время синхронизации')
-    blanks = [[''] * len(watchlist.HEADERS)] * (last - len(data))
     update_values(WATCH_GID, 'A1', data + blanks)
     until = time.monotonic() + 35
     while _watch_snapshot() != data:
@@ -479,6 +560,11 @@ def write_sheet(before, changes):
     if not changes:
         return set()
     conflicts = set()
+    if any(watchlist.ID_HEADER in patch for patch in changes.values()):
+        headers = next(_export(GID))
+        if headers[:len(HEADERS)] != HEADERS or headers.count(watchlist.ID_HEADER) != 1:
+            raise ValueError('Для переноса из наблюдения нужен столбец ID программы')
+        id_column = headers.index(watchlist.ID_HEADER)
     for i, patch in changes.items():
         current = snapshot()
         if i in before:
@@ -552,6 +638,8 @@ def apply(rows, results, gaps, retry):
         origins[i] = result.get('_origin', result['id'])
         if i not in rows and result.get('_watch'):
             promotions[i] = result['_watch']
+            if program_id := watchlist.marker_id(result['_watch']):
+                patch[watchlist.ID_HEADER] = 'id:' + program_id
         planned[i] = planned.get(i, {}) | patch
         changes[i] = patch
     if changes:
@@ -618,7 +706,8 @@ def monitor():
         return {}, [str(exc)], False
     logging.info('Режим: %s', 'полная сверка' if full else 'по изменениям')
     rows = snapshot()
-    tasks, pages = page_watch.scan(targets(rows), previous, full)
+    originals = {}
+    tasks, pages = page_watch.scan(targets(rows, originals), previous, full)
     retry = set()
     horizon = (date.today() + timedelta(days=14)).isoformat()
     for i, item in tasks.items():
@@ -664,7 +753,7 @@ def monitor():
             continue
         r = checks[keys[i]]
         if i < 0 and r['state'] in ('watch', 'changed') and ' | ' in tasks[i]['watch']:
-            r = r | {'_watch': tasks[i]['watch']}
+            r = r | {'_watch': originals[i]}
         elif r['state'] not in ('same', 'changed'):
             gaps.append(tasks[i].get('B') or tasks[i]['watch'])
             retry.add(i)

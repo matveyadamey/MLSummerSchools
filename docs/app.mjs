@@ -3,6 +3,7 @@ import { actions, esc, row, story } from './program.mjs?v=2';
 import { fitsDates, programPeriods } from './periods.mjs';
 import { calendarHTML, fullDate, monthAt, today } from './calendar.mjs';
 import { API_BASE } from './runtime-config.mjs?v=4';
+import { favoriteStore } from './favorites.mjs';
 
 const $ = selector => document.querySelector(selector);
 const headings = { catalog: 'Ближайшие дедлайны', calendar: 'Календарь дедлайнов', saved: 'Избранное', waiting: 'Ждём набор', archive: 'Прошедшие наборы' };
@@ -19,8 +20,8 @@ const filters = [
 ];
 const normalize = text => text.toLowerCase().replaceAll('ё', 'е');
 const selected = new Map(filters.map(([field]) => [field, new Set()]));
-const savedKey = 'ml.saved';
-const saved = new Set(JSON.parse(localStorage.getItem(savedKey) || '[]'));
+const favorites = favoriteStore(localStorage);
+const { saved } = favorites;
 const sessionKey = 'ml.session';
 const apiPattern = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 const requestedApi = new URLSearchParams(location.search).get('api') || '';
@@ -29,8 +30,9 @@ let apiBase = apiPattern.test(API_BASE) ? API_BASE : localApi;
 let session = localStorage.getItem(sessionKey) || '';
 let programs, current, view, kind = '', query = '', descending = false;
 let dateFrom = '', dateTo = '';
-let loginTimer, sessionCheck;
-let sessionExpiresAt = '', sessionMessage = '';
+let loginTimer, syncTimer, syncing;
+let lastSync = 0, retryDelay = 3000, syncError = '', saveError = '';
+let sessionExpiresAt = '', sessionMessage = '', expiredNotice = '';
 let sessionRenewalAvailable = false;
 let now = today(), month = monthAt(now), selectedDay = '';
 
@@ -152,8 +154,9 @@ function render() {
   let items = programs.filter(p => inView(p) && matches(p));
   $('#saved-count').textContent = programs.filter(p => saved.has(p.id)).length || '';
   $('#heading').textContent = headings[view];
-  $('#explanation').hidden = !notes[view];
-  $('#explanation').textContent = notes[view] || '';
+  const note = view === 'saved' && session ? 'Избранное связано с вашим аккаунтом Telegram.' : notes[view];
+  $('#explanation').hidden = !note;
+  $('#explanation').textContent = note || '';
   const calendar = view === 'calendar';
   $('#calendar').hidden = !calendar;
   $('#sort').hidden = calendar;
@@ -187,7 +190,7 @@ async function apiRequest(action, options = {}) {
   const url = `${apiBase}${apiBase.includes('?') ? '&' : '?'}action=${encodeURIComponent(name)}${query ? '&' + query : ''}`;
   const request = {...options};
   if (request.body && !request.headers) request.headers = {'Content-Type': 'text/plain;charset=UTF-8'};
-  const response = await fetch(url, request);
+  const response = await fetch(url, {...request, signal: AbortSignal.timeout(30000)});
   const result = await response.json();
   if (!response.ok || !result.ok) {
     throw Object.assign(new Error(result.error || 'Ошибка синхронизации'), {code: result.code});
@@ -199,23 +202,34 @@ function sessionWarning() {
   const expires = Date.parse(sessionExpiresAt);
   if (!Number.isFinite(expires)) return '';
   const days = Math.ceil((expires - Date.now()) / 86400000);
-  return days > 0 && days <= 7
-    ? `Синхронизация истекает через ${days} дн. Продлите её, чтобы сохранить доступ на других устройствах.`
-    : '';
+  if (days > 7 || days <= 0) return '';
+  const until = new Date(expires).toLocaleString('ru-RU', {timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'});
+  return `Синхронизация на этом устройстве закончится ${until} МСК. Продлите её через Telegram.`;
 }
 
-function setSession(token, expiresAt, message) {
+function setSession(token, expiresAt, message, owner = '') {
+  clearTimeout(syncTimer);
+  lastSync = 0;
+  retryDelay = 3000;
+  expiredNotice = syncError = saveError = '';
   session = token;
   sessionExpiresAt = expiresAt;
   sessionMessage = message;
-  sessionRenewalAvailable = false;
+  sessionRenewalAvailable = !!token && !!owner;
+  favorites.connect(!!token, owner);
   if (token) localStorage.setItem(sessionKey, token);
-  else localStorage.removeItem(sessionKey);
+  else {
+    localStorage.removeItem(sessionKey);
+    localStorage.removeItem('ml.saved');
+  }
+  refreshSaved();
 }
 
 function expireSession(token) {
   if (token !== session || token !== localStorage.getItem(sessionKey)) return;
-  setSession('', '', 'Срок синхронизации истёк. Избранное на этом устройстве сохранено — подключите Telegram снова.');
+  setSession('', '', 'Сессия истекла. Войдите в тот же аккаунт Telegram, чтобы вернуть избранное и отправить отложенные изменения.');
+  expiredNotice = sessionMessage;
+  updateSyncNotice();
   if ($('#account-dialog').open) accountView();
 }
 
@@ -229,21 +243,78 @@ async function sessionRequest(action, fields = {}) {
   }
 }
 
-async function inspectSession() {
-  if (!session || !apiBase) return;
-  if (sessionCheck) return sessionCheck;
-  const token = session;
-  sessionCheck = sessionRequest('favorite_session_status').then(result => {
-    if (session !== token) return;
-    if (result.status === 'expired') expireSession(token);
-    else {
-      sessionExpiresAt = result.expires_at;
-      sessionRenewalAvailable = result.renewal === true;
+function refreshSaved() {
+  render();
+  if (current) updateSaveButton();
+  updateSyncNotice();
+}
+
+function updateSyncNotice() {
+  const warning = session ? sessionWarning() : '';
+  const message = [syncError, saveError, warning, expiredNotice].filter(Boolean).join(' ');
+  const notice = $('#sync-notice');
+  notice.hidden = !message;
+  $('#sync-notice span').textContent = message;
+  $('#sync-notice button').textContent = syncError ? 'Повторить' : expiredNotice ? 'Войти' : warning ? 'Продлить' : 'Закрыть';
+  $('#detail-sync').hidden = !message;
+  $('#detail-sync').textContent = message;
+  if ($('#account-sync')) {
+    $('#account-sync').textContent = message || (favorites.next ? 'Отправляем изменения…' : 'Избранное синхронизировано');
+    $('#account-sync').className = message ? 'sync-warning' : 'sync-cloud-status';
+    $('#account-count').textContent = saved.size;
+    $('#session-renew').hidden = !sessionRenewalAvailable;
+    $('#import-guest').hidden = !favorites.account || !favorites.guests().length || !!favorites.next;
+  }
+}
+
+async function exchangeFavorites(token) {
+  do {
+    if (session !== token || localStorage.getItem(sessionKey) !== token) return;
+    const change = favorites.next;
+    const result = change
+      ? await sessionRequest(change.add ? 'favorite_add' : 'favorite_remove', {
+        ids: change.ids, operation: change.operation, account: favorites.account,
+      })
+      : await sessionRequest('favorite_sync');
+    if (session !== token || localStorage.getItem(sessionKey) !== token) return;
+    const changed = change || saved.size !== result.ids.length || result.ids.some(id => !saved.has(id));
+    favorites.accept(result, change);
+    if (change?.add && change.ids.some(id => !result.ids.includes(id))) {
+      saveError = 'Не все закладки добавлены: программы нет в каталоге или достигнут лимит в 200 закладок.';
     }
-  }).catch(() => {
-    if (session === token) return 'Не удалось проверить срок синхронизации. Попробуйте позже.';
-  }).finally(() => { sessionCheck = null; });
-  return sessionCheck;
+    sessionExpiresAt = result.expires_at;
+    sessionRenewalAvailable = result.renewal === true;
+    lastSync = Date.now();
+    syncError = '';
+    retryDelay = 3000;
+    if (changed) refreshSaved();
+    else updateSyncNotice();
+  } while (favorites.next);
+}
+
+async function syncFavorites() {
+  if (!session || !apiBase) return;
+  if (syncing) return syncing;
+  clearTimeout(syncTimer);
+  const token = session;
+  const exchange = () => exchangeFavorites(token);
+  syncing = (navigator.locks ? navigator.locks.request('ml.sync', exchange) : exchange())
+    .catch(() => {
+      if (token !== session) return;
+      syncError = favorites.next
+        ? 'Изменения сохранены только на устройстве. Повторим отправку автоматически.'
+        : 'Не удалось обновить избранное. Повторим автоматически.';
+      updateSyncNotice();
+    }).finally(() => {
+      syncing = null;
+      if (!session) return;
+      if (token !== session) return void syncFavorites();
+      if (syncError) {
+        syncTimer = setTimeout(syncFavorites, retryDelay);
+        retryDelay = Math.min(60000, retryDelay * 2);
+      } else if (favorites.next) syncFavorites();
+    });
+  return syncing;
 }
 
 async function renewSession() {
@@ -284,9 +355,9 @@ async function confirmRenewal(event) {
   try {
     const result = await sessionRequest('favorite_renew_confirm', {code: input.value});
     if (token !== session || token !== localStorage.getItem(sessionKey)) return;
-    setSession(result.session, result.expires_at, '');
-    sessionRenewalAvailable = true;
+    setSession(result.session, result.expires_at, '', favorites.account);
     accountView('Синхронизация продлена на 30 дней.');
+    syncFavorites();
   } catch (error) {
     if (!form.isConnected) return;
     for (const control of form.elements) control.disabled = false;
@@ -296,22 +367,16 @@ async function confirmRenewal(event) {
   }
 }
 
-async function syncFavorites() {
-  const result = await sessionRequest('favorite_sync', {ids: [...saved]});
-  saved.clear(); result.ids.forEach(id => saved.add(String(id)));
-  localStorage.setItem(savedKey, JSON.stringify([...saved]));
-  render();
-}
-
 function toggleSaved(id) {
-  const adding = !saved.has(id);
-  if (adding) saved.add(id); else saved.delete(id);
-  localStorage.setItem(savedKey, JSON.stringify([...saved]));
-  render();
-  if (current) updateSaveButton(); else $(`[data-save="${id}"]`)?.focus({preventScroll: true});
-  if (session) sessionRequest(adding ? 'favorite_add' : 'favorite_remove', {program_id: id}).catch(error => {
-    if (error.code !== 'session_expired') sessionMessage = 'Не удалось синхронизировать избранное.';
-  });
+  saveError = '';
+  if (session !== (localStorage.getItem(sessionKey) || '') || (session && !favorites.account)) {
+    saveError = 'Закладка не изменена. Повторите после подключения к аккаунту.';
+  } else {
+    favorites.queue([id], !saved.has(id));
+  }
+  refreshSaved();
+  if (!current) $(`[data-save="${id}"]`)?.focus({preventScroll: true});
+  if (session) syncFavorites();
 }
 
 function updateSaveButton() {
@@ -383,26 +448,34 @@ function accountView(message = sessionMessage) {
       <p class="sync-footnote">Синхронизация между устройствами будет доступна после подключения Telegram.</p>
     </div>`;
   } else if (session) {
-    const warning = sessionWarning();
     box.innerHTML = `<div class="sync-connected">
       <div class="sync-visual sync-visual-connected" aria-hidden="true">
         <div class="sync-orbit orbit-one"></div>
         <div class="sync-orbit orbit-two"></div>
         <div class="sync-mark">${icon('check')}</div>
       </div>
-      <span class="sync-kicker">Синхронизация включена</span>
-      <h3>Избранное всегда под рукой</h3>
-      <p>Закладки сохранены в приватном хранилище и доступны в любом браузере.</p>
-      <div class="sync-stat"><strong>${saved.size}</strong><span>${saved.size === 1 ? 'программа' : saved.size >= 2 && saved.size <= 4 ? 'программы' : 'программ'} синхронизируется</span></div>
-      <div class="sync-cloud-status"><span class="sync-live-dot"></span><b>Все изменения сохраняются автоматически</b></div>
-      ${warning ? `<p class="sync-warning" role="status">${esc(warning)}</p>` : ''}
-      ${sessionRenewalAvailable ? '<button class="btn primary sync-renew" id="session-renew">Продлить на 30 дней через Telegram</button>' : ''}
+      <span class="sync-kicker">Telegram</span>
+      <h3>Ваше избранное</h3>
+      <div class="sync-stat">Закладок: <strong id="account-count"></strong></div>
+      <div id="account-sync" role="status"></div>
+      <button class="btn sync-renew" id="import-guest" hidden>Добавить гостевые закладки в этот аккаунт</button>
+      <button class="btn primary sync-renew" id="session-renew" hidden>Продлить на 30 дней через Telegram</button>
       <button class="btn sync-logout" id="logout">Выйти из синхронизации</button>${message ? `<p class="sync-message" role="status">${esc(message)}</p>` : ''}
     </div>`;
-    if (sessionRenewalAvailable) $('#session-renew').onclick = renewSession;
+    updateSyncNotice();
+    $('#session-renew').onclick = renewSession;
+    $('#import-guest').onclick = () => {
+      favorites.queue(favorites.guests().slice(0, 200), true, true);
+      refreshSaved();
+      syncFavorites();
+    };
     $('#logout').onclick = async () => {
       const token = session;
-      try { await sessionRequest('favorite_logout'); } catch {}
+      try { await sessionRequest('favorite_logout'); }
+      catch (error) {
+        if (session === token) accountView('Не удалось выйти. Проверьте соединение и повторите.');
+        return;
+      }
       if (session !== token || localStorage.getItem(sessionKey) !== token) return;
       setSession('', '', 'Вы вышли.');
       accountView();
@@ -422,7 +495,7 @@ function accountView(message = sessionMessage) {
     <ol class="sync-steps">
       <li><b>Нажмите кнопку</b><span>Откроется Telegram с готовым подтверждением.</span></li>
       <li><b>Нажмите Start</b><span>Бот подтвердит подключение автоматически.</span></li>
-      <li><b>Готово</b><span>Локальные и серверные закладки объединятся.</span></li>
+      <li><b>Готово</b><span>Загрузятся закладки вашего аккаунта. Гостевые можно добавить отдельно.</span></li>
     </ol>
     <div id="login-state" class="sync-state" aria-live="polite">${esc(message || 'Нажмите кнопку, чтобы начать.')}</div>
     <button class="btn primary sync-start" id="login-start">${icon('telegram')}Подключить Telegram</button>
@@ -449,9 +522,9 @@ async function startLogin() {
       try {
         const status = await apiRequest('favorite_auth_status&login_id=' + encodeURIComponent(result.login_id));
         if (status.status === 'linked' && status.session) {
-          setSession(status.session, status.expires_at, '');
-          sessionRenewalAvailable = status.renewal === true;
-          await syncFavorites(); accountView();
+          setSession(status.session, status.expires_at, '', status.account);
+          await syncFavorites();
+          if ($('#account-dialog').open && session === status.session) accountView();
         } else loginTimer = setTimeout(check, 2000);
       } catch (error) {
         state.innerHTML = `<p class="sync-error" role="status">${esc(error.message)}</p>`;
@@ -503,18 +576,36 @@ function bindNavigation() {
     } catch { window.prompt('Скопируйте ссылку', url); }
   };
   window.addEventListener('storage', event => {
-    if (event.key !== sessionKey) return;
-    session = localStorage.getItem(sessionKey) || '';
-    sessionExpiresAt = sessionMessage = '';
-    sessionRenewalAvailable = false;
-    if ($('#account-dialog').open) accountView();
-    inspectSession();
+    if (event.key === sessionKey || !event.key) {
+      session = localStorage.getItem(sessionKey) || '';
+      favorites.connect(!!session, localStorage.getItem('ml.account') || '');
+      sessionExpiresAt = sessionMessage = expiredNotice = syncError = saveError = '';
+      sessionRenewalAvailable = false;
+      lastSync = 0;
+      refreshSaved();
+      if ($('#account-dialog').open) accountView();
+      syncFavorites();
+    } else if (favorites.owns(event.key) || event.key === 'ml.account') {
+      favorites.load();
+      refreshSaved();
+    }
   });
+  const resume = () => {
+    if (!document.hidden && (favorites.next || Date.now() - lastSync > 5000)) syncFavorites();
+  };
+  window.addEventListener('online', resume);
+  window.addEventListener('focus', resume);
+  document.addEventListener('visibilitychange', resume);
   $('#account').onclick = async () => {
-    $('#account-content').innerHTML = '<p role="status">Проверяем синхронизацию…</p>';
+    $('#account-content').innerHTML = '<p role="status">Обновляем избранное…</p>';
     $('#account-dialog').showModal();
-    const message = await inspectSession();
-    if ($('#account-dialog').open) accountView(message);
+    await syncFavorites();
+    if ($('#account-dialog').open) accountView();
+  };
+  $('#sync-notice button').onclick = () => {
+    if (syncError) syncFavorites();
+    else if (!session || sessionWarning()) $('#account').click();
+    else { saveError = ''; updateSyncNotice(); }
   };
   $('#account-close').onclick = () => { clearTimeout(loginTimer); $('#account-dialog').close(); };
 }
@@ -542,8 +633,12 @@ async function init() {
   bindFilters();
   bindNavigation();
   navigate();
-  inspectSession();
+  syncFavorites();
   setInterval(() => {
+    if (!document.hidden && session) {
+      updateSyncNotice();
+      syncFavorites();
+    }
     const date = today();
     if (now !== date) {
       now = date;

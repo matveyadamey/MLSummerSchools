@@ -75,17 +75,20 @@ def values(gid: str) -> list[list[str]]:
     return response.json().get('values', [])
 
 
-def _row_from_cell(cell: str) -> int:
-    match = re.search(r'(\d+)$', cell)
+def _ensure_grid(gid: str, token: str, cell: str, height: int, width: int) -> dict:
+    match = re.fullmatch(r'([A-Z]+)(\d+)', cell.upper())
     if not match:
         raise ValueError(f'Некорректный адрес ячейки: {cell}')
-    return int(match.group(1))
-
-
-def _ensure_rows(gid: str, token: str, required: int) -> dict:
+    column = 0
+    for letter in match[1]:
+        column = column * 26 + ord(letter) - 64
     properties = _sheet_info(gid, token)
-    current = int(properties.get('gridProperties', {}).get('rowCount', 0))
-    if required <= current:
+    grid = properties['gridProperties']
+    extra_rows = int(match[2]) + height - 1 - grid['rowCount']
+    extra_columns = column + width - 1 - grid['columnCount']
+    changes = [{'appendDimension': {'sheetId': int(gid), 'dimension': dimension, 'length': length}}
+               for dimension, length in (('ROWS', extra_rows), ('COLUMNS', extra_columns)) if length > 0]
+    if not changes:
         return properties
     response = requests.post(
         f'{SHEETS_API}/{SHEET_ID}:batchUpdate',
@@ -93,17 +96,10 @@ def _ensure_rows(gid: str, token: str, required: int) -> dict:
             'Authorization': f'Bearer {token}',
             'Content-Type': 'application/json',
         },
-        json={'requests': [{'appendDimension': {
-            'sheetId': int(gid),
-            'dimension': 'ROWS',
-            'length': required - current,
-        }}]},
+        json={'requests': changes},
         timeout=30,
     )
     response.raise_for_status()
-    properties['gridProperties'] = dict(
-        properties.get('gridProperties', {}), rowCount=required
-    )
     return properties
 
 
@@ -111,8 +107,7 @@ def update_values(gid: str, start_cell: str, rows: list[list[str]]) -> None:
     if not rows:
         return
     token = _token('GOOGLE_SHEETS_EDITOR_JSON', WRITE_SCOPES)
-    required = _row_from_cell(start_cell) + len(rows) - 1
-    properties = _ensure_rows(gid, token, required)
+    properties = _ensure_grid(gid, token, start_cell, len(rows), max(map(len, rows)))
     title = properties['title']
     range_name = quote(f"'{title}'!{start_cell}", safe='')
     response = requests.put(

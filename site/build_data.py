@@ -18,6 +18,7 @@ from description import describe
 from education import education
 from sheets_client import values as sheet_values
 from telegram_feed import Preview
+from watchlist import ID_HEADER, legacy_id
 
 CHANNEL = 'ml_summer_schools'
 POST = re.compile(rf'https://t.me/{CHANNEL}/(\d+)/?')
@@ -80,9 +81,19 @@ def public_url(url):
     return parts.scheme in ('https', 'http') and parts.hostname and not parts.username and '/spreadsheets/' not in parts.path
 
 
-def identifier(url, title):
-    key = url.rstrip('/') + '\n' + ' '.join(title.casefold().split())
-    return hashlib.sha256(key.encode()).hexdigest()[:16]
+def identifier(row, url, title, number=None):
+    if ID_HEADER not in row:
+        # Legacy sheet, before the owner explicitly freezes the published IDs.
+        return legacy_id(url, title)
+    stored = row[ID_HEADER].strip()
+    if stored:
+        if not re.fullmatch(r'id:[0-9a-f]{16}', stored):
+            raise ValueError('Повреждён ID программы')
+        return stored[3:]
+    if number is None:
+        raise ValueError('В наблюдении нет ID программы. Синхронизируйте список.')
+    # New form responses have no ID cell. This tab is append-only, unlike Наблюдение.
+    return hashlib.sha256(f'1179655649:{number}'.encode()).hexdigest()[:16]
 
 
 class ChannelPage(Preview):
@@ -160,8 +171,9 @@ def visible(status, access, program):
 
 def build(rows, watch, today):
     by_id = {}
+    by_content = {}
     known = {row['Ссылка на официальную страницу'].strip().rstrip('/') for row in rows}
-    for row in rows:
+    for number, row in enumerate(rows, 2):
         status = row['Статус'].strip()
         access = row['Доступность для студентов РФ'].strip()
         if status not in ('Новая', 'Опубликована', 'Отклонена', 'Только сайт') or access == 'Недоступна':
@@ -174,7 +186,6 @@ def build(rows, watch, today):
         if deadline and deadline < today and status != 'Опубликована':
             continue
         note = row['Заметки модератора']
-        p['id'] = identifier(p['url'], p['title'])
         p['deadline'] = deadline.isoformat() if deadline else None
         p['last_checked'] = last_checked(note, today)
         p['levels'] = education(p['audience'])
@@ -195,7 +206,11 @@ def build(rows, watch, today):
         link = row['Ссылка на пост'].strip()
         if status == 'Опубликована' and POST.fullmatch(link):
             p['post_url'] = link
-        # Older sheets have separate rows for the cover and text of one post.
+        # Cover/text duplicates share the first public ID even if the preferred copy changes.
+        content = (p['url'].rstrip('/'), ' '.join(p['title'].casefold().split()))
+        if content not in by_content:
+            by_content[content] = identifier(row, p['url'], p['title'], number)
+        p['id'] = by_content[content]
         previous = by_id.get(p['id'])
         if previous is None or ('post_url' in p, p['last_checked'] or '') >= ('post_url' in previous, previous['last_checked'] or ''):
             by_id[p['id']] = p
@@ -209,15 +224,21 @@ def build(rows, watch, today):
         if urlsplit(url).hostname in ('t.me', 'github.com'):
             continue
         known.add(url.rstrip('/'))
-        key = identifier(url, title)
-        by_id[key] = {'title': title, 'url': url, 'id': key, 'waiting': True, 'announcement': True}
+        key = identifier(row, url, title)
+        if key not in by_id:
+            by_id[key] = {'title': title, 'url': url, 'id': key, 'waiting': True, 'announcement': True}
     return sorted(by_id.values(), key=lambda p: (bool(p.get('announcement')), p.get('deadline') or '9999', p['title'].casefold()))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, default=Path('docs/data/programs.json'))
+    parser.add_argument('--migrate-ids', action='store_true', help='Закрепить ID в таблице и локальном списке вместо экспорта')
     args = parser.parse_args()
+    if args.migrate_ids:
+        from monitor import migrate_ids
+        migrate_ids()
+        return
     now = datetime.now(timezone.utc)
     rows = sheet('1179655649', [*FIELDS.values(), 'Статус', 'Заметки модератора', 'Доступность для студентов РФ', 'Ссылка на пост'])
     watch = sheet('1939455404', ['Программа / источник', 'Статус', 'Сайт'])

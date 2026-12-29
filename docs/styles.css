@@ -259,6 +259,9 @@ dialog::backdrop { background: #0d162d60; backdrop-filter: blur(3px); }
 .sync-stat span { color: var(--muted); font-size: 13px; }
 .sync-cloud-status { display: flex; align-items: center; justify-content: center; gap: 9px; margin-bottom: 18px; color: var(--green); font-size: 12px; }
 .sync-warning { margin: 0 0 15px; padding: 11px 13px; color: var(--orange) !important; background: color-mix(in srgb, var(--orange) 9%, var(--surface)); border-radius: 8px; font-size: 13px; }
+#sync-notice { position: sticky; top: 8px; z-index: 3; display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 18px 0 0; box-shadow: var(--shadow); }
+#sync-notice span, #detail-sync { color: var(--text) !important; }
+#detail-sync { margin: 8px 14px; }
 .sync-renew { display: block; width: 100%; margin-bottom: 10px; }
 .sync-logout { display: block; width: 100%; color: var(--red); }
 .sync-message { margin-top: 15px; font-size: 13px; }

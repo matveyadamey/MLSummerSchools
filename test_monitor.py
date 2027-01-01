@@ -62,6 +62,18 @@ class PageTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    @patch('monitor.time.sleep')
+    def test_read_recovers_from_dns_failure_and_timeout(self, sleep):
+        replies = [requests.ConnectionError('getaddrinfo failed'), requests.ReadTimeout, [monitor.HEADERS, ['', 'A']]]
+        with patch.object(monitor, 'sheet_values', side_effect=replies), self.assertLogs(level='WARNING'):
+            self.assertEqual(monitor.snapshot()[2]['B'], 'A')
+
+    @patch('monitor.time.sleep')
+    def test_outage_never_looks_like_an_empty_sheet(self, sleep):
+        with patch.object(monitor, 'sheet_values', side_effect=requests.ConnectionError), \
+                self.assertLogs(level='WARNING'), self.assertRaises(requests.ConnectionError):
+            monitor._watch_snapshot()
+
     def test_short_responses_keep_sheet_row_numbers_and_empty_fields(self):
         rows = [monitor.HEADERS, [], ['timestamp', 'School', 'https://school.edu/']]
         with patch.object(monitor, 'sheet_values', return_value=rows):
@@ -653,6 +665,15 @@ class WatchTests(unittest.TestCase):
         data = watchlist.table(monitor.LIST.read_text(encoding='utf-8'), lambda name, urls: False, '2027-01-01')
         self.assertEqual([r[0] for r in data[1:]], ['Летняя школа', 'Кандидат', 'Б'])
         self.assertEqual(data[2][1:4], ['до 17.01.2027', 'Уточняем', 'Проверить очный трек'])
+
+    def test_full_record_in_watch_note_keeps_identity_and_sources(self):
+        note = 'Кандидат | 2027-01-17 | Проверить ML-проект | https://a.edu/ https://a.edu/projects'
+        line = watchlist.proposal(self.entry, {}, 'https://a.edu/', note)
+        self.assertEqual(watchlist.parse(line), ('Кандидат', '2027-01-17', 'Проверить ML-проект',
+                                                ['https://a.edu/', 'https://a.edu/apply', 'https://a.edu/projects']))
+        for wrong in (note.replace('Кандидат', 'Другой'), note.replace('2027-01-17', '2027-02-01')):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                watchlist.proposal(self.entry, {}, 'https://a.edu/', wrong)
 
     def test_invalid_lead_does_not_replace_cloud_data(self):
         for bad in ['=IMPORTDATA("x")', 'Две\nстроки', 'Лишняя | колонка']:

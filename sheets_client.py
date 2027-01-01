@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from functools import lru_cache
 from urllib.parse import quote
 
 import requests
@@ -14,26 +15,40 @@ READ_SCOPES = ['https://www.googleapis.com/auth/spreadsheets.readonly']
 WRITE_SCOPES = ['https://www.googleapis.com/auth/spreadsheets']
 
 
-def _token(env_name: str, scopes: list[str]) -> str:
-    raw = os.environ.get(env_name)
-    if not raw:
-        raise RuntimeError(f'Для доступа к таблице нужен {env_name}.')
+@lru_cache(maxsize=2)
+def _credentials(env_name: str, raw: str, scopes: tuple[str, ...]):
     try:
         info = json.loads(raw)
     except json.JSONDecodeError:
         raise RuntimeError(f'{env_name}: нужен полный JSON сервисного аккаунта, а не путь к файлу.') from None
     if not isinstance(info, dict) or info.get('type') != 'service_account':
         raise RuntimeError(f'{env_name}: ожидается ключ Google типа service_account.')
-    from google.auth.exceptions import GoogleAuthError, MalformedError
-    from google.auth.transport.requests import Request
+    from google.auth.exceptions import MalformedError
     from google.oauth2.service_account import Credentials
 
     try:
-        credentials = Credentials.from_service_account_info(info, scopes=scopes)
+        return Credentials.from_service_account_info(info, scopes=scopes)
     except (MalformedError, ValueError, TypeError, KeyError):
         raise RuntimeError(f'{env_name}: проверьте целостность JSON и приватного ключа.') from None
+
+
+def _token(env_name: str, scopes: list[str]) -> str:
+    raw = os.environ.get(env_name)
+    if not raw:
+        raise RuntimeError(f'Для доступа к таблице нужен {env_name}.')
+    credentials = _credentials(env_name, raw, tuple(scopes))
+    if credentials.valid:
+        return credentials.token
+
+    from google.auth.exceptions import GoogleAuthError, TransportError
+    from google.auth.transport.requests import Request
+
+    # Retry only token transport failures, never the Sheets mutation.
     try:
-        credentials.refresh(Request())
+        try:
+            credentials.refresh(Request())
+        except TransportError:
+            credentials.refresh(Request())
     except GoogleAuthError:
         raise RuntimeError(f'Не удалось получить токен Google. Проверьте сеть и срок действия ключа {env_name}.') from None
     return credentials.token
@@ -103,7 +118,8 @@ def _ensure_grid(gid: str, token: str, cell: str, height: int, width: int) -> di
     return properties
 
 
-def update_values(gid: str, start_cell: str, rows: list[list[str]]) -> None:
+def update_values(gid: str, start_cell: str, rows: list[list[str | None]]) -> None:
+    """Write one range atomically. Sheets skips null cells; '' clears a cell."""
     if not rows:
         return
     token = _token('GOOGLE_SHEETS_EDITOR_JSON', WRITE_SCOPES)

@@ -20,6 +20,7 @@ htmlcov/
 
 # Local editorial material and generated site data
 /.cursor/
+/.omp/skills/
 /covers/
 /ADMINS.md
 /PROJECT_CONTEXT.md

@@ -62,11 +62,23 @@ def proposal(previous, fields, source, note):
         name, deadline, _, links = parse(previous)
     else:
         name, deadline, links = fields['B'].strip(), '—', []
-    if source not in links and len(links) < 4:
-        links.append(source)
     if 'D' in fields:
         deadline = fields['D'] or '—'
-    line = ' | '.join((name, deadline, note.strip(), ' '.join(links)))
+    note = note.strip()
+    extra = []
+    if ' | ' in note:
+        # A reviewer may echo the entire record instead of just the reason.
+        echoed_name, echoed_deadline, note, extra = parse(note)
+        if (echoed_name, echoed_deadline) != (name, deadline):
+            raise ValueError('Название или срок в пояснении расходятся с наблюдением')
+    if source not in links and len(links) < 4:
+        links.append(source)
+    for url in extra:
+        if len(links) == 4:
+            break
+        if url not in links and url.startswith('https://') and urlsplit(url).hostname == urlsplit(source).hostname:
+            links.append(url)
+    line = ' | '.join((name, deadline, note, ' '.join(links)))
     if previous and (program_id := marker_id(previous)):
         line += f' <!-- id:{program_id} -->'
     parse(line)

@@ -226,6 +226,12 @@ def _can_reopen(row, fields):
 
 
 def _export(gid):
+    for delay in (2, 5):
+        try:
+            return iter(sheet_values(gid))
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            logging.warning('%s при чтении листа %s, повтор через %d с', type(exc).__name__, gid, delay)
+            time.sleep(delay)
     return iter(sheet_values(gid))
 
 
@@ -350,7 +356,7 @@ def research(items, *, focus='', known=None):
 Не исправляй стиль, не заменяй ручные факты, не меняй строки из-за даты проверки. Сравни с исходными полями.
 Верни объект с массивом results. Элемент: {"id":число,"state":"same|changed|watch|unavailable|conflict|excluded","source":"https://...","note":"краткий итог по-русски","set":{}}.
 Для нового кандидата с подтверждённым набором, но неясным допуском, проектом или форматом, верни watch вместо добавления в предложку.
-У кандидатов с отрицательным id формат наблюдения: название | срок заявки или — | причина | ссылки. Если изменился только срок или причина ожидания, тоже верни watch.
+У кандидатов с отрицательным id поле watch на входе содержит название, срок, причину и ссылки. Не копируй всю запись в note. Если изменился только срок или причина ожидания, тоже верни watch.
 Для watch нужны официальный source, дословная quote и note одной строкой без ссылок и символа |: что осталось выяснить, сохрани важные детали и остальные волны.
 В set только B (название новой программы) и D (подтверждённый срок заявки ГГГГ-ММ-ДД; при явном снятии срока пустая строка, если срок не менялся — не передавай D).
 При прежних фактах не переписывай наблюдение. Для действующих строк таблицы watch запрещён.
@@ -833,13 +839,14 @@ def _append_ids(gid, read, before, ids):
         address = chr(65 + digit) + address
     values = [[watchlist.ID_HEADER], *[[value] for value in ids]]
 
-    if read() != before:
-        raise RuntimeError(f'Лист {gid} изменился перед записью ID. Повторите миграцию после сверки.')
-    update_values(gid, address + '1', values)
-    index = len(before[0])
-    rows = read()
-    if len(rows) != len(values) or any(
-            (row[index] if len(row) > index else '') != value[0] for row, value in zip(rows, values)):
+    def check():
+        rows = read()
+        index = len(before[0])
+        saved = len(rows) == len(values) and all(
+            (row[index] if len(row) > index else '') == value[0] for row, value in zip(rows, values))
+        return saved, rows == before
+
+    if not _write_checked(gid, address + '1', values, check) or not check()[0]:
         raise RuntimeError(f'Не подтверждена запись ID на листе {gid}. Проверьте изменения и повторите миграцию.')
 
 

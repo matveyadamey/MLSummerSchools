@@ -11,6 +11,7 @@ docs/**
 site/**
 covers/**
 .cursor/**
+.omp/skills/**
 .github/**
 scripts/**
 logo.jpg

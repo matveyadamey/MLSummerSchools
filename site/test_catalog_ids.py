@@ -56,6 +56,18 @@ class StableCatalogIds(unittest.TestCase):
                     self.assertEqual((updated['title'], updated['url']), (title, url))
                     self.assertNotIn(watchlist.ID_HEADER, updated)
 
+    def test_open_applications_do_not_wait_for_an_announcement_or_get_a_fake_date(self):
+        for text, label in [('приём открыт, дедлайн не указан', 'Без точной даты'),
+                            ('заявки рассматривают по мере поступления', 'По мере поступления'),
+                            ('приём круглый год', 'Круглый год'), ('[дедлайн]', None), ('ещё не объявлен', None)]:
+            with self.subTest(text=text):
+                row = school() | {'Статус': 'Новая', 'Черновик поста': 'Школа\nСрок: ' + text,
+                                  'Что нужно для заявки, комментарий': 'Подать через https://school.example/'}
+                item, = public([row])
+                self.assertIsNone(item['deadline'])
+                self.assertEqual(item.get('intake'), label)
+                self.assertEqual(bool(item.get('waiting')), label is None)
+
     def test_cover_and_text_keep_one_saved_identity(self):
         cover = school() | {watchlist.ID_HEADER: 'id:' + ORIGINAL}
         post = 'https://t.me/ml_summer_schools/42'
@@ -151,7 +163,8 @@ class CatalogMigration(unittest.TestCase):
         fields.update(B='Confirmed', C='https://apply.example/', X='Доступна',
                       Q='Срок: [дедлайн]\nГде: Женева, Швейцария\nРекомендательное письмо: нет\n'
                         'Ваши расходы: нет\nСтипендия и поддержка: нет')
-        result = dict(id=-1, state='changed', set=fields, source=fields['C'], quote='Apply', note='Набор', _watch=lead)
+        result = dict(id=-1, state='changed', set=fields, source=fields['C'], quote='Apply', note='Набор',
+                      costs={'RUB': '0'}, housing={'kind': 'covered'}, _watch=lead)
 
         def save(gid, cell, values):
             self.assertEqual((gid, cell), (monitor.GID, 'B5'))
@@ -161,7 +174,8 @@ class CatalogMigration(unittest.TestCase):
 
         self.writer.side_effect = save
         with patch.object(monitor, 'REPORTS', self.source.parent):
-            monitor.apply(monitor.snapshot(), [result], [], set())
+            monitor.apply(monitor.snapshot(), [result | {'housing': {'kind': 'unknown'}}], [], set())
+            self.assertIn('жильё — стоимость не подтверждена', self.main[-1][8])
         self.assertEqual(self.catalog()['Confirmed'], original)
         self.assertNotIn('Waiting |', self.source.read_text(encoding='utf-8'))
 

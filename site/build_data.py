@@ -18,7 +18,7 @@ from description import describe
 from education import education
 from sheets_client import values as sheet_values
 from telegram_feed import Preview
-from watchlist import ID_HEADER, legacy_id
+from watchlist import ID_HEADER, OPEN_INTAKES, legacy_id
 
 CHANNEL = 'ml_summer_schools'
 POST = re.compile(rf'https://t.me/{CHANNEL}/(\d+)/?')
@@ -197,7 +197,12 @@ def build(rows, watch, today):
         if not deadline:
             # No date can mean rolling admission, not necessarily a future intake.
             evidence = '\n'.join([p['application'], p['draft'], note.rpartition('\n')[2]])
-            if re.search(r'круглогодично|круглый год', evidence, re.I):
+            timing = re.search(r'^Срок: (.+)$', p['draft'], re.M)
+            if timing and timing[1] in OPEN_INTAKES:
+                p['intake'] = OPEN_INTAKES[timing[1]]
+            elif timing and timing[1] in ('[дедлайн]', 'ещё не объявлен'):
+                p['waiting'] = True
+            elif re.search(r'круглогодично|круглый год', evidence, re.I):
                 p['intake'] = 'Круглый год'
             elif re.search(r'до заполнения мест|при наличии мест|регистрация открыта|открыта (?:оплачиваемая )?стажировка|подать через https?://|подача через .+workday', evidence, re.I):
                 p['intake'] = 'Без точной даты'

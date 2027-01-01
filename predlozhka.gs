@@ -42,6 +42,26 @@ var SOFT = ['[виза]', '[источник визы]', '[стоимость]',
 var GAP = 'На официальном сайте информации нет.';
 var CLOSE_DAYS = 14;
 
+// Only a confirmed open intake in Q can replace a missing date in D.
+var OPEN_INTAKES = {
+  'приём открыт, дедлайн не указан': 'Дедлайн не указан, рекомендуем подаваться как можно раньше.',
+  'заявки рассматривают по мере поступления': 'Заявки рассматривают по мере поступления. Рекомендуем подаваться как можно раньше.',
+  'приём круглый год': 'Заявки принимают круглый год.'
+};
+
+function openIntakeText_(value) {
+  return Object.prototype.hasOwnProperty.call(OPEN_INTAKES, value) ? OPEN_INTAKES[value] : '';
+}
+
+function readyForModeration_(data) {
+  var lines = cell(data, 'Черновик поста').match(/^[ \t]*Срок:.*$/gm) || [];
+  if (lines.length > 1) return false;
+  if (lines.length && openIntakeText_(lines[0].trim().slice(5).trim())) {
+    return !cell(data, 'Дедлайн подачи').trim();
+  }
+  return !!asDate(data['Дедлайн подачи']);
+}
+
 var MONTHS = [
   'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
   'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'
@@ -335,7 +355,7 @@ function sendDrafts_(mode, submission) {
         // Снимок нужен только для быстрого пропуска неизменённых строк.
         if (!previous && (!data['Название школы'] || (data['Статус'] && data['Статус'] != 'Новая'))) continue;
         if (data['Статус'] == 'Новая' && data['Черновик поста']) {
-          if (!previous && !asDate(data['Дедлайн подачи'])) continue;
+          if (!previous && !readyForModeration_(data)) continue;
           if (mode != 'all' && previous && previous == draftVersion_(row, data)) continue;
         }
         var delay = nextSendAt - Date.now();
@@ -546,8 +566,8 @@ function sendDraftRow_(sheet, row, mode, id) {
   }
   var deadline = asDate(data['Дедлайн подачи']);
   var version = draftVersion_(row, data);
-  if (!deadline) {
-    if (previous && previous != version) retireDraft_(id);
+  if (!readyForModeration_(data)) {
+    if (previous) retireDraft_(id);
     return;
   }
   if (previous == version && (mode != 'all' || JSON.parse(prop('PLANS') || '{}')[id])) return;
@@ -641,8 +661,8 @@ function planMenu_(q, row, draft, choice) {
   var parts = choice.split(':');
   if (parts[0] == 'save') {
     var date = parts[1];
-    if (parts.length != 2 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || date > end || isoDate(date) != date) {
-      return { error: 'Выберите дату от сегодняшней до дедлайна включительно.' };
+    if (parts.length != 2 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || (end && date > end) || isoDate(date) != date) {
+      return { error: end ? 'Выберите дату от сегодняшней до дедлайна включительно.' : 'Выберите дату не раньше сегодняшней.' };
     }
     var at = Date.parse(date + 'T11:00:00+03:00');
     if (!(at > Date.now())) return { error: 'На эту дату 11:00 МСК уже прошло.' };
@@ -675,7 +695,7 @@ function planMenu_(q, row, draft, choice) {
   }
   for (var i = 0; i <= counts.length; i++) {
     var day = Utilities.formatDate(new Date(start + i * dayMs), 'Europe/Moscow', 'yyyy-MM-dd');
-    if (day > end) break;
+    if (end && day > end) break;
     if (i == counts.length) {
       navigation.push(planButton_('Следующая неделя', row, 'days:' + day));
       break;
@@ -781,7 +801,7 @@ function runButton_(q) {
   });
   var id = draft['Сообщение админам'];
   if (String(q.message.message_id) != id || draft['Статус'] != 'Новая' ||
-      !draft['Название школы'] || !asDate(draft['Дедлайн подачи']) ||
+      !draft['Название школы'] || !readyForModeration_(draft) ||
       prop('DRAFT_' + id) != draftVersion_(row, draft)) {
     return { error: 'Карточка устарела. Используйте новую заявку.' };
   }
@@ -799,7 +819,8 @@ function runButton_(q) {
   var plans = JSON.parse(prop('PLANS') || '{}');
   if (plans[id]) return { error: 'Сначала отмените запланированную публикацию.' };
   if (action[1] == 'pub') {
-    if (!q.id && deadlineYmd(draft['Дедлайн подачи']) < Utilities.formatDate(new Date(), 'Europe/Moscow', 'yyyy-MM-dd')) {
+    var end = deadlineYmd(draft['Дедлайн подачи']);
+    if (!q.id && end && end < Utilities.formatDate(new Date(), 'Europe/Moscow', 'yyyy-MM-dd')) {
       return { error: 'Дедлайн уже прошёл. Отложенная публикация отменена.' };
     }
     return publish(q, sheet, row, draft);
@@ -888,7 +909,7 @@ function coverPreview(q, row, data) {
 function coverFields(data) {
   var raw = cell(data, 'Обложка: дедлайн');
   var body = String(raw || '').replace(/^Дедлайн:\s*/, '').replace(/^Подать до\s+/, '').replace(/\s+\d{4}$/, '');
-  var deadline = body && raw != 'дата не указана' ? 'Подать до ' + body : '';
+  var deadline = asDate(data['Дедлайн подачи']) && body && raw != 'дата не указана' ? 'Подать до ' + body : '';
   return {
     title: cell(data, 'Обложка: название') || 'Школа',
     meta: cell(data, 'Обложка: подпись') || '',
@@ -1404,10 +1425,17 @@ function telegramHtml(post, adminDeadline) {
   out.push('');
   out.push('<b>Рекомендательное письмо:</b> ' + visible(post.recommendation || '[рекомендация]'));
   var deadline = adminDeadline || post.deadline;
+  var intake = openIntakeText_(post.deadlineText);
   if (deadline) {
     var nudge = adminDeadline ? '' : earlyNudge(deadline);
+    var displayedDeadline = adminDeadline ? deadlineLabel(deadline) : post.deadlineText || deadlineLabel(deadline);
+    if (post.deadlineText && asDate(post.deadlineText) && isoDate(post.deadlineText) == isoDate(deadline)) {
+      displayedDeadline = post.deadlineText;
+    }
     out.push('');
-    out.push(nudge || '<b>Дедлайн подачи:</b> ' + deadlineLabel(deadline));
+    out.push(nudge || '<b>Дедлайн подачи:</b> ' + visible(displayedDeadline));
+  } else if (intake) {
+    out.push('', '<b>' + intake + '</b>');
   }
 
   var place = [];
@@ -1432,7 +1460,7 @@ function telegramHtml(post, adminDeadline) {
     out.push('🛂 ' + visible(post.visa));
   }
 
-  if (adminDeadline && post.missingRates.length) {
+  if (adminDeadline !== undefined && post.missingRates.length) {
     out.push('Нет курса для ' + post.missingRates.join(', ') + '. Публикация приостановлена.');
   }
   var links = [];
@@ -1457,6 +1485,7 @@ function parsePost(text) {
     title: '',
     essence: [],
     deadline: null,
+    deadlineText: '',
     dates: '',
     where: '',
     recommendation: '',
@@ -1495,7 +1524,8 @@ function parsePost(text) {
       return;
     }
     if (line.indexOf('Срок:') == 0) {
-      post.deadline = asDate(line.slice(5).trim());
+      post.deadlineText = line.slice(5).trim();
+      post.deadline = asDate(post.deadlineText);
       return;
     }
     if (line.indexOf('Даты:') == 0) {

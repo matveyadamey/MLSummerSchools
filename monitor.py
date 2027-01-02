@@ -1368,11 +1368,33 @@ def notify(message):
                                           0x40, 120, ctypes.byref(ctypes.c_ulong()), False)
 
 
-if __name__ == '__main__':
+@contextmanager
+def _monitor_lock():
+    """Lock one byte until close, including on process termination. Never unlink the shared file."""
+    REPORTS.mkdir(exist_ok=True)
+    with (REPORTS / 'monitor.lock').open('a+b') as handle:
+        handle.seek(0)
+        if sys.platform == 'win32':
+            import msvcrt
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except PermissionError:
+                yield False
+                return
+        else:
+            import fcntl
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+        yield True
+
+
+def _main():
     for path in (LIST, SKILL / 'SKILL.md'):
         if not path.is_file():
             raise SystemExit(f'Для мониторинга восстановите локальный файл {path.relative_to(ROOT)} из резервной копии.')
-    REPORTS.mkdir(exist_ok=True)
     if sys.argv[1:] == ['--sync-watch']:
         logging.basicConfig(level=logging.INFO, format='%(message)s')
         sync_watch(snapshot())
@@ -1403,3 +1425,12 @@ if __name__ == '__main__':
         notify('Сбой проверки дедлайнов. См. ' + str(log))
         raise
     raise SystemExit(2 if gaps else 0)
+
+
+if __name__ == '__main__':
+    with _monitor_lock() as acquired:
+        if not acquired:
+            if sys.stderr:
+                print('Мониторинг уже запущен. Повторный запуск пропущен.', file=sys.stderr)
+            raise SystemExit(0)
+        _main()

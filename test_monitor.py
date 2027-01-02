@@ -1,5 +1,7 @@
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import date, timedelta
@@ -24,6 +26,29 @@ def preview(*messages):
     response.status_code = 200
     response._content = page.encode()
     return response
+
+
+class MonitorLockTests(unittest.TestCase):
+    def test_running_process_blocks_second_run_until_terminated(self):
+        owner = '''
+import monitor, sys
+from pathlib import Path
+monitor.REPORTS = Path(sys.argv[1])
+with monitor._monitor_lock() as acquired:
+    print(acquired, flush=True)
+    sys.stdin.read()
+'''
+        with tempfile.TemporaryDirectory() as directory, patch.object(monitor, 'REPORTS', Path(directory)):
+            with subprocess.Popen([sys.executable, '-c', owner, directory], cwd=monitor.ROOT,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+                try:
+                    self.assertEqual(process.stdout.readline().strip(), 'True')
+                    with monitor._monitor_lock() as acquired:
+                        self.assertFalse(acquired)
+                finally:
+                    process.kill()
+            with monitor._monitor_lock() as acquired:
+                self.assertTrue(acquired)
 
 
 class PageTests(unittest.TestCase):

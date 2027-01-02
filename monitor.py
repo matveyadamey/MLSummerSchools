@@ -87,6 +87,7 @@ RESULT_SCHEMA = {
                 },
             }},
             'cost_change': {'enum': list(_PRICE_CHANGES)},
+            'review_deadline': {'type': 'string'},
         },
     }}},
 }
@@ -307,6 +308,62 @@ def targets(rows, originals=None):
     return items
 
 
+_EXCLUDED = '\nНе подходит для канала\n'
+
+
+def _exclusion_queue(tasks, day):
+    # The complete line, not its position or a transient review ID, identifies a decision.
+    lines = LIST.read_text(encoding='utf-8').partition(_EXCLUDED)[2].splitlines()
+    path = REPORTS / 'exclusions.json'
+    saved = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    weekly = (day - timedelta(days=7)).isoformat()
+    horizon = (day + timedelta(days=14)).isoformat()
+    today = day.isoformat()
+    selected = {}
+    i = min(0, min(tasks, default=0))
+    for line in dict.fromkeys(lines):
+        if not line.strip():
+            continue
+        last = saved.get(line, {})
+        deadline = last.get('deadline', '')
+        near = today <= deadline <= horizon
+        if last.get('day', '') > weekly and not (near and last['day'] < today):
+            continue
+        i -= 1
+        selected[i] = line
+        tasks[i] = {'watch': line, 'excluded_review': True, 'D': deadline}
+        if last.get('source'):
+            tasks[i]['source'] = last['source']
+    return selected, saved
+
+
+def _save_exclusion_reviews(selected, saved, results, day, gaps, retry):
+    if not selected:
+        return
+    remaining = set(LIST.read_text(encoding='utf-8').partition(_EXCLUDED)[2].splitlines())
+    for r in results:
+        i = r['id']
+        if i not in selected or i in retry or selected[i] not in remaining:
+            continue
+        line = selected[i]
+        deadline = r.get('review_deadline', saved.get(line, {}).get('deadline', ''))
+        try:
+            if (r['state'] != 'same' or r['set'] or not official_url(r['source'])
+                    or not r.get('quote', '').strip() or not r['note'].strip()
+                    or not isinstance(deadline, str)
+                    or deadline and date.fromisoformat(deadline).isoformat() != deadline):
+                raise ValueError('Не подтверждено исключение')
+        except (ValueError, KeyError, TypeError, AttributeError):
+            retry.add(i)
+            gaps.append(line)
+            continue
+        saved[line] = dict(day=day, deadline=deadline, source=r['source'], quote=r['quote'], note=r['note'])
+    REPORTS.mkdir(exist_ok=True)
+    with NamedTemporaryFile('w', dir=REPORTS, delete=False, encoding='utf-8') as tmp:
+        json.dump({k: v for k, v in saved.items() if k in remaining}, tmp, ensure_ascii=False, indent=2)
+    Path(tmp.name).replace(REPORTS / 'exclusions.json')
+
+
 class ResearchPaused(RuntimeError):
     """The search service has supplied a time before which no jobs can run."""
 
@@ -405,6 +462,13 @@ set = ТОЛЬКО изменившиеся поля по буквам коло�
                         'Проверь также появление первого дедлайна, продление и новую волну набора. '
                         'Не добавляй программы из списка уже известных ниже, даже с другой ссылкой. '
                         'Если проверил и нет фактов нового сезона, ставь same.\n')
+        if any(item.get('excluded_review') for item in items.values()):
+            instruction += '''Для excluded_review=true поле watch — прежняя причина исключения, не запись наблюдения.
+Найди официальный сайт даже без ссылки. Открой также source, форму, FAQ и список проектов. Заново оцени по нынешним критериям и для сайта, и для канала, независимо от изменений страницы. Регион проведения не ограничен.
+Если основание отпало: changed с полной новой строкой только при подтверждённом открытом наборе и допуске из РФ, иначе watch с B, сроком D (если известен) и конкретным вопросом. Не возвращай дубли.
+Если по-прежнему не подходит, уже учтена или набор закрыт — same, set={}, обязательны официальный source, дословная quote и обоснование в note. В review_deadline дай ближайший срок заявки участника ГГГГ-ММ-ДД либо пустую строку, если срока нет. Не подставляй даты проведения.
+При недоступности доказательств — unavailable, при противоречии — conflict. Не используй excluded для повторной проверки.
+'''
     start = '### Критерии отбора' if focus else '## Кого открывать'
     text = _rules(SKILL / 'SKILL.md')
     rules = text[text.index(start):text.index('## Итог пользователю')]
@@ -497,6 +561,8 @@ waiver, price_cut или guaranteed_pay соответственно, costs, о�
         raise ValueError('Неполная проверка группы')
     if focus and 'анонсы' not in items and (any(x['id'] != 0 for x in data) or len(data) > 3):
         raise ValueError('Некорректный результат поиска')
+    if any(field.startswith('_') for result in data for field in result):
+        raise ValueError('Служебные поля в ответе проверки')
     return data
 
 
@@ -963,13 +1029,25 @@ def write_sheet(before, changes):
         time.sleep(2)
 
 
-def apply(rows, results, gaps, retry, *, reviews=None):
+def apply(rows, results, gaps, retry, *, reviews=None, selected=None):
     planned = rows.copy()
     changes = {}
     origins = {}
     exclusions = {}
     observations = {}
     promotions = {}
+    selected = selected or {}
+    original = LIST.read_text(encoding='utf-8') if selected else ''
+    active, _, excluded = original.partition(_EXCLUDED)
+    excluded_lines = set(excluded.splitlines())
+    names_in_use = {key(r['B']) for r in rows.values()} if selected else set()
+    sites_in_use = {key(r['C']) for r in rows.values()} if selected else set()
+    for entry in active.splitlines():
+        if ' | ' in entry:
+            names_in_use.add(key(entry.partition(' | ')[0]))
+        elif ': ' in entry:
+            names_in_use.add(key(entry.partition(': ')[0]))
+        sites_in_use.update(key(u) for u in re.findall(r'https?://\S+', entry))
     for result in results:
         if result['state'] == 'same':
             if rows.get(result['id'], {}).get('N', '').strip() not in ('Новая', 'Только сайт'):
@@ -977,15 +1055,30 @@ def apply(rows, results, gaps, retry, *, reviews=None):
         elif result['state'] not in ('changed', 'watch', 'excluded'):
             continue
         try:
+            previous = selected.get(result['id'])
+            if previous:
+                if previous not in excluded_lines or result['state'] not in ('watch', 'changed'):
+                    raise ValueError('Изменилось исходное исключение')
+                name = key(result['set']['B'])
+                links = re.findall(r'https?://\S+', previous)
+                sites = {key(url) for url in [*links, result['source'], result['set'].get('C', result['source'])]}
+                if name in names_in_use or key(previous.partition(': ')[0]) in names_in_use or sites & sites_in_use:
+                    raise ValueError('Повтор исключённой программы')
             if result['state'] == 'watch':
                 old = result.get('_watch', '')
                 source = result['source']
-                if (result['id'] > 0 or (result['id'] < 0 and not old) or not official_url(source)
+                if (result['id'] > 0 or (result['id'] < 0 and not old and not previous) or not official_url(source)
                         or not result['quote'].strip() or re.search(r'[\s|]', source)
                         or set(result['set']) - {'B', 'D'}):
                     raise ValueError('Нет подтверждения для наблюдения')
                 line = watchlist.proposal(old, result['set'], source, result['note'])
-                observations[old or source] = (old, line)
+                if previous:
+                    for url in links:
+                        if url != source and url.startswith('https://'):
+                            line = watchlist.proposal(line, {}, url, result['note'])
+                    names_in_use.add(name)
+                    sites_in_use.update(sites)
+                observations[old or source] = (old, line, previous)
                 continue
             if result['state'] == 'excluded':
                 name, source, reason = result['set']['B'].strip(), result['source'], result['note'].strip()
@@ -1004,6 +1097,9 @@ def apply(rows, results, gaps, retry, *, reviews=None):
         if not patch:
             continue
         origins[i] = result.get('_origin', result['id'])
+        if previous:
+            names_in_use.add(name)
+            sites_in_use.update(sites)
         if i not in rows and result.get('_watch'):
             promotions[i] = result['_watch']
             if program_id := watchlist.marker_id(result['_watch']):
@@ -1026,7 +1122,10 @@ def apply(rows, results, gaps, retry, *, reviews=None):
         marker = '\nОткрытый набор'
         if (additions or observations) and marker not in text:
             raise ValueError('Изменилась структура schools.md')
-        updated = text
+        if selected and text != original:
+            raise ValueError('Список изменился во время перепроверки исключений')
+        updated, separator, tail = text.partition(_EXCLUDED)
+        moved = set()
         lines = []
         for i, line in additions.items():
             if i in promotions:
@@ -1035,6 +1134,9 @@ def apply(rows, results, gaps, retry, *, reviews=None):
                 updated = updated.replace('\n' + old + '\n', '\n', 1)
                 other = [u for u in page_watch.source_urls({'watch': old}) if u != changes[i]['C']]
                 lines.append(' '.join([line, *other]))
+            elif origins[i] in selected:
+                moved.add(selected[origins[i]])
+                lines.append(line)
             elif changes[i]['C'] not in text:
                 lines.append(line)
         if lines:
@@ -1042,21 +1144,31 @@ def apply(rows, results, gaps, retry, *, reviews=None):
         known = {key(r['C']) for r in planned.values()}
         if observations:
             names = {key(r['B']) for r in planned.values()}
-            for old, line in observations.values():
+            for old, line, previous in observations.values():
                 name, _, _, links = watchlist.parse(line)
                 if key(name) in names or any(key(url) in known for url in links):
                     continue
                 if old:
                     updated = updated.replace('\n' + old + '\n', '\n' + line + '\n', 1)
-                elif not any(url in updated for url in links) and name + ' | ' not in updated:
+                elif (not any(url in updated for url in links) and name + ' | ' not in updated
+                      and (previous or not any(url in tail for url in links))):
                     pos = updated.index('\n', updated.index(marker) + 1)
                     updated = updated[:pos] + '\n' + line + updated[pos:]
+                    if previous:
+                        moved.add(previous)
+        if moved:
+            tail = ''.join(line for line in tail.splitlines(keepends=True) if line.rstrip('\r\n') not in moved)
+        updated += separator + tail
         for source, line in exclusions.items():
             if source not in updated and key(source) not in known:
+                if _EXCLUDED not in updated:
+                    updated = updated.rstrip() + '\n' + _EXCLUDED
                 updated = updated.rstrip() + '\n' + line + '\n'
         if updated != text:
             tmp = LIST.with_suffix('.tmp')
             tmp.write_text(updated, encoding='utf-8')
+            if LIST.read_text(encoding='utf-8') != text:
+                raise ValueError('Список изменился перед записью')
             tmp.replace(LIST)
     if origins:
         plan.unlink()
@@ -1070,7 +1182,8 @@ def _expired_run(day):
 
 
 def monitor():
-    day = date.today().isoformat()
+    today = date.today()
+    day = today.isoformat()
     previous = page_watch.load(REPORTS)
     full = previous.get('day') != day
     try:
@@ -1082,8 +1195,9 @@ def monitor():
     rows = snapshot()
     originals = {}
     tasks, pages = page_watch.scan(targets(rows, originals), previous, full)
+    selected, saved = _exclusion_queue(tasks, today)
     retry = set()
-    horizon = (date.today() + timedelta(days=14)).isoformat()
+    horizon = (today + timedelta(days=14)).isoformat()
     for i, item in tasks.items():
         if (i < 0 or item.get('rejected_review')) and day <= item.get('D', '') <= horizon:
             item['priority_review'] = True
@@ -1163,6 +1277,9 @@ def monitor():
                     reviews[i] = (rows[i], r, total_cost)
             # Rejected entries are read-only even when new funding is available.
             continue
+        if i in selected:
+            results.append(r)
+            continue
         if i < 0 and r['state'] in ('watch', 'changed') and ' | ' in tasks[i]['watch']:
             r = r | {'_watch': originals[i]}
         elif r['state'] not in ('same', 'changed'):
@@ -1182,13 +1299,14 @@ def monitor():
             search_due = len(gaps) > before_search
     if date.today().isoformat() != day:
         return _expired_run(day)
-    changes = apply(rows, results, gaps, retry, reviews=reviews)
+    changes = apply(rows, results, gaps, retry, reviews=reviews, selected=selected)
+    _save_exclusion_reviews(selected, saved, results, day, gaps, retry)
     if checkpoints is not None:
         failed = {origin for origin in retry if isinstance(origin, str)}
         failed.update(r['_origin'] for r in results if r['state'] in ('unavailable', 'conflict') and '_origin' in r)
         _commit_discovery(progress, checkpoints, failed)
         search_due = search_due or bool(failed)
-    pending = {page_watch.identity(tasks[i]) for i in retry if isinstance(i, int)}
+    pending = {page_watch.identity(tasks[i]) for i in retry if isinstance(i, int) and i not in selected}
     if (full or pending != set(previous.get('pending', [])) or pages != previous.get('pages')
             or search_due != previous.get('discovery_pending', False)):
         page_watch.save(REPORTS, day, pages, pending, discovery_pending=search_due)

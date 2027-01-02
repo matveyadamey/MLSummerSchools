@@ -904,6 +904,88 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(text.count('Только местные вузы'), 1)
         self.assertNotIn('AI School', str(monitor.targets({})))
 
+    def test_exclusion_review_weekly_and_daily_within_two_weeks(self):
+        day = date.today()
+        lines = ['Без адреса: только местные', 'Просроченная: онлайн', 'Сегодня: онлайн',
+                 'Через две недели: онлайн', 'Позже: онлайн']
+        original = monitor.LIST.read_text(encoding='utf-8') + ' не открывать\nАрхив' + monitor._EXCLUDED + '\n'.join(lines)
+        monitor.LIST.write_text(original, encoding='utf-8')
+        tasks = {-4: {'watch': 'Обычное наблюдение'}}
+        selected, saved = monitor._exclusion_queue(tasks, day)
+        self.assertEqual(list(selected.values()), lines)
+        self.assertNotIn(-4, selected)
+        results = []
+        for i, delta in zip(selected, [None, -1, 0, 14, 15]):
+            deadline = (day + timedelta(days=delta)).isoformat() if delta is not None else ''
+            results.append(self.candidate | dict(id=i, state='same', set={}, review_deadline=deadline))
+        monitor._save_exclusion_reviews(selected, saved, results, (day - timedelta(days=1)).isoformat(), [], set())
+        seen = []
+
+        def research(group, **kwargs):
+            seen.extend(group.values())
+            return [self.candidate | dict(id=i, state='same', set={}) for i in group]
+
+        with patch.object(monitor, 'discover', return_value={}), patch.object(monitor, 'research', side_effect=research):
+            self.assertFalse(monitor.monitor()[1])
+            self.assertEqual([item['watch'] for item in seen], lines[2:4])
+            self.assertTrue(all(item['priority_review'] and item['excluded_review'] for item in seen))
+            seen.clear()
+            monitor.monitor()
+            self.assertFalse(seen)
+        def due(n):
+            return list(monitor._exclusion_queue({}, day + timedelta(days=n))[0].values())
+        self.assertEqual(due(1), lines[3:])
+        self.assertNotIn(lines[0], due(5))
+        self.assertIn(lines[0], due(6))
+        self.assertEqual(monitor.LIST.read_text(encoding='utf-8'), original)
+
+    def test_exclusion_without_evidence_or_with_a_changed_source_remains_due(self):
+        text = monitor.LIST.read_text(encoding='utf-8') + monitor._EXCLUDED + 'А\nБ\nВ\nГ\nД'
+        monitor.LIST.write_text(text, encoding='utf-8')
+        day = date.today()
+        selected, saved = monitor._exclusion_queue({}, day)
+        same = self.candidate | dict(state='same', set={})
+        answers = [same | dict(id=-1), same | dict(id=-2, quote=''), same | dict(id=-3, state='unavailable'),
+                   same | dict(id=-4, review_deadline='не дата')]
+        gaps, retry = [], set()
+        monitor._save_exclusion_reviews(selected, saved, answers, day.isoformat(), gaps, retry)
+        self.assertEqual(retry, {-2, -3, -4})
+        self.assertEqual(list(monitor._exclusion_queue({}, day)[0].values()), ['Б', 'В', 'Г', 'Д'])
+        monitor.LIST.write_text(text.replace('А\nБ', 'А новая\nБ'), encoding='utf-8')
+        self.assertIn('А новая', monitor._exclusion_queue({}, day)[0].values())
+        with self.assertLogs(level='WARNING'):
+            monitor.apply({}, [self.candidate | dict(id=-1)], [], retry, selected=selected)
+        self.assertIn(-1, retry)
+        monitor.write_sheet.assert_not_called()
+
+    def test_exclusion_moves_only_after_confirmation_and_never_duplicates(self):
+        lines = ['AI School: другое условие https://uni.edu/ai', 'Другая: старый адрес https://other.edu/']
+        text = monitor.LIST.read_text(encoding='utf-8') + monitor._EXCLUDED + '\n'.join(lines)
+        monitor.LIST.write_text(text, encoding='utf-8')
+        selected, _ = monitor._exclusion_queue({}, date.today())
+        candidate = self.candidate | dict(id=-1, set=self.candidate['set'] | {'G': 'Магистранты'})
+        watch = self.candidate | dict(id=-2, state='watch', set={'B': 'Другая'}, source='https://other.edu/apply',
+                                      note='Проверить допуск из РФ')
+        retry = set()
+        with patch.object(monitor, 'write_sheet', return_value={2}):
+            monitor.apply({}, [candidate], [], retry, selected=selected)
+        self.assertEqual(retry, {-1})
+        self.assertEqual(monitor.LIST.read_text(encoding='utf-8'), text)
+        with self.assertLogs(level='WARNING'):
+            monitor.apply({3: {'N': 'Отклонена', 'B': 'Прежнее', 'C': 'https://uni.edu/ai/'}},
+                          [candidate], [], set(), selected=selected)
+        monitor.write_sheet.assert_not_called()
+        changes = monitor.apply({}, [candidate, watch], [], set(), selected=selected)
+        self.assertEqual(changes[2]['N'], 'Только сайт')
+        updated = monitor.LIST.read_text(encoding='utf-8')
+        self.assertIn('AI School: https://uni.edu/ai\n', updated)
+        self.assertIn('Другая | — | Проверить допуск из РФ | https://other.edu/apply https://other.edu/', updated)
+        self.assertFalse(updated.partition(monitor._EXCLUDED)[2].strip())
+        monitor.LIST.write_text(updated + lines[1], encoding='utf-8')
+        with self.assertLogs(level='WARNING'):
+            monitor.apply({}, [watch], [], set(), selected=selected)
+        self.assertEqual(monitor.LIST.read_text(encoding='utf-8'), updated + lines[1])
+
     def test_hybrid_needs_the_country_of_the_in_person_site(self):
         fields = self.candidate['set']
         for place in ('Женева', 'Женева, или онлайн', 'онлайн'):
